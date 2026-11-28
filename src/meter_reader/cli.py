@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import torch
+
 from meter_reader import folders
 from meter_reader.config import (ConfigError, get_detector_artifact, get_output_dir,
                                  get_reader_artifact, get_triage_artifact, inside_data_dir)
@@ -31,6 +33,7 @@ from meter_reader.control_sheet import (PARAMETERS_DISABLED, ControlFileError, E
                                         RunKind, control_file_name, save_control)
 from meter_reader.extraction import ExtractionFileError, read_extraction
 from meter_reader.feedback import Summary, format_feedback
+from meter_reader.machine import describe_machine
 from meter_reader.detector import PRODUCT_DETECTOR_SHA256, DetectorArtifactError, load_detector
 from meter_reader.pipeline import (DetectorStage, ProvisionalReading, ReaderStage, TriageStage,
                                    process_images)
@@ -114,13 +117,17 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
         raise InputError("A pasta indicada não contém imagens.")
 
     reader = reader_factory()
-    rows = process_images(images, batch, triage_factory(), detector_factory(), reader)
+    triage, detector = triage_factory(), detector_factory()
+    start = time.perf_counter()  # mede só o processamento das imagens (E115)
+    rows = process_images(images, batch, triage, detector, reader)
+    ms_per_image = 1000 * (time.perf_counter() - start) / len(images)
 
     kind = RunKind.COMPLEMENTARY if exists else RunKind.FULL
     record = ExecutionRecord(now(), kind, EXECUTION_PROFILE,
                              f"triagem {triage_version}; detector {detector_version}; "
                              f"leitura {reader.version}",
-                             PARAMETERS_DISABLED)
+                             PARAMETERS_DISABLED, len(images), ms_per_image,
+                             describe_machine(), torch.get_num_threads())
     lot.mkdir(parents=True, exist_ok=True)
     save_control(control_path, rows, record)  # primeiro grava a planilha
     try:

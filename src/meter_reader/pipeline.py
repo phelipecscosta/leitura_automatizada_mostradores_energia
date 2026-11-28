@@ -15,11 +15,12 @@ dividida na ET5c). O filtro de Parâmetros (item 9) fica fora do esqueleto (E08;
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
 
 from meter_reader.contracts import (REJECTION_NO_FIELD, ControlRow, ExtractionBatch,
-                                    ExtractionRow, PairingResult, Reason, Status)
+                                    ExtractionRow, PairingResult, Reason, Status, meter_type_of)
 from meter_reader.detector import DetectionResult
 from meter_reader.integrity import check_integrity
 from meter_reader.pairing import index_by_photo
@@ -105,12 +106,20 @@ def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: Triage
     detection = detector.predict(path)           # itens 10 a 12
     decided = detector_decision(name, detection, result.meter_type)
     if decided is not None:
-        return decided
+        return _typed(decided, detection, result.meter_type)
 
     out = reader.read(path, pairing.row, result.meter_type, detection)  # itens 11, 13 e 14
     if out.photo_name != name:
         raise ValueError("O estágio de leitura devolveu a linha de outra foto.")
-    return out
+    return _typed(out, detection, result.meter_type)
+
+
+def _typed(row: ControlRow, detection: DetectionResult, triage_type: str) -> ControlRow:
+    """Preenche o Tipo do medidor (spec 2.5, item 1.2; E114): o do detector, quando ele
+    dá a família; senão, o da triagem. A rejeição pela segunda porta fica sem tipo."""
+    if row.reason is Reason.INDETERMINATE_TYPE:
+        return row
+    return replace(row, meter_type=meter_type_of(detection.family or triage_type))
 
 
 def process_images(paths: Iterable[Path], batch: ExtractionBatch, triage: TriageStage,

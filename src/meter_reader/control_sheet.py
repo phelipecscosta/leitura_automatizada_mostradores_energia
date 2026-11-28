@@ -1,8 +1,9 @@
-"""Planilha de controle Controle_DDMMAAAA.xlsx (spec v14, 2.5, itens 1 e 2.2).
+"""Planilha de controle Controle_DDMMAAAA.xlsx (spec v22, 2.5, itens 1 e 2.2; ET8, T8.2).
 
 Duas abas: "Controle", uma linha por imagem, com o nome do arquivo como
 chave; e "Execução", uma linha por processamento. Células sem valor recebem
-o texto NAN, como na spec; o Motivo fica vazio em "Processada com sucesso".
+o texto NAN, como na spec; o Motivo fica vazio em "Processada com sucesso", e a
+Revisão fica vazia na decisão automática (R-a). O Tipo do medidor sem tipo é N.A.
 
 A leitura é estrita: uma linha fora do vocabulário interrompe tudo, com a
 linha indicada e sem exibir valores (mesma política do BaseExtracao, E16).
@@ -23,28 +24,36 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from meter_reader.contracts import ControlRow, Reason, Status
+from meter_reader.contracts import (METER_TYPE_NONE, ControlRow, MeterType, Reason, Review,
+                                    Status)
 
 CONTROL_SHEET = "Controle"
 EXECUTION_SHEET = "Execução"
 NAN = "NAN"
 
-# Nomes das colunas exatamente como na spec (2.5, itens 1.1 a 1.6)
+# Nomes das colunas exatamente como na spec (2.5, itens 1.1 a 1.6), com o Tipo do
+# medidor (E114) e a Revisão (R-a, ET8)
 CONTROL_COLUMNS = (
     "Foto do medidor",
+    "Tipo do medidor",
     "Numero do medidor",
     "Funcao",
     "Posicao do medidor lida",
     "Status",
     "Motivo",
+    "Revisão",
 )
-# Spec 2.5, item 1.8
+# Spec 2.5, item 1.8, com a medida do hardware real do cliente (E115, ET8)
 EXECUTION_COLUMNS = (
     "Data e hora",
     "Tipo de processamento",
     "Perfil de execução",
     "Versão dos modelos",
     "Validação por Parâmetros",
+    "Imagens",
+    "Tempo por imagem (ms)",
+    "Máquina",
+    "Threads",
 )
 _DATETIME_FORMAT = "dd/mm/yyyy hh:mm:ss"
 
@@ -73,6 +82,10 @@ class ExecutionRecord:
     profile: str  # "CPU" ou "GPU" (E06)
     model_versions: str
     parameters: str  # "desativada" ou "ativa (nome do arquivo)"
+    images: int  # imagens lidas neste processamento
+    ms_per_image: float  # tempo do processamento das imagens, sem carregar os modelos
+    machine: str  # processador, núcleos lógicos e memória (meter_reader.machine)
+    threads: int  # threads do PyTorch usadas no processamento
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILES:
@@ -81,6 +94,14 @@ class ExecutionRecord:
             raise ValueError("A versão dos modelos não pode ficar vazia.")
         if not _PARAMETERS_RE.fullmatch(self.parameters):
             raise ValueError("Estado da validação por Parâmetros fora do padrão.")
+        for value in (self.images, self.threads):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("Imagens e threads precisam ser inteiros não negativos.")
+        if isinstance(self.ms_per_image, bool) or not isinstance(self.ms_per_image, (int, float)) \
+                or self.ms_per_image < 0:
+            raise ValueError("O tempo por imagem precisa ser um número não negativo.")
+        if not self.machine:
+            raise ValueError("A descrição da máquina não pode ficar vazia.")
 
 
 def control_file_name(batch_date: date) -> str:
@@ -120,11 +141,13 @@ def _row_to_cells(row: ControlRow) -> list:
     # O número do medidor vai como texto, para preservar zeros à esquerda
     return [
         row.photo_name,
+        METER_TYPE_NONE if row.meter_type is None else str(row.meter_type),
         _cell(row.meter_number),
         _cell(row.function),
         _cell(row.reading),
         str(row.status),
         "" if row.reason is None else str(row.reason),
+        "" if row.review is None else str(row.review),
     ]
 
 
@@ -144,9 +167,15 @@ def _reading_from_cell(value) -> int | None:
     raise ValueError("A leitura precisa ser um número inteiro.")
 
 
+def _meter_type_from_cell(value) -> MeterType | None:
+    # Estrito: só o texto da spec; uma célula vazia não vale como N.A.
+    return None if value == METER_TYPE_NONE else MeterType(value)
+
+
 def _cells_to_row(values: tuple) -> ControlRow:
-    photo, meter, function, reading, status, reason = values
+    photo, meter_type, meter, function, reading, status, reason, review = values
     reason = _optional(reason)
+    review = None if review in (None, "") else review
     meter = _optional(meter)
     return ControlRow(
         photo_name=str(photo) if photo is not None else "",
@@ -155,14 +184,17 @@ def _cells_to_row(values: tuple) -> ControlRow:
         reading=_reading_from_cell(reading),
         status=Status(status),
         reason=None if reason is None else Reason(reason),
+        meter_type=_meter_type_from_cell(meter_type),
+        review=None if review is None else Review(review),
     )
 
 
 def _cells_to_execution(values: tuple) -> ExecutionRecord:
-    timestamp, kind, profile, versions, parameters = values
+    timestamp, kind, profile, versions, parameters, images, ms, machine, threads = values
     if not isinstance(timestamp, datetime):
         raise ValueError("Data e hora inválida.")
-    return ExecutionRecord(timestamp, RunKind(kind), profile, versions, parameters)
+    return ExecutionRecord(timestamp, RunKind(kind), profile, versions, parameters,
+                           images, ms, machine, threads)
 
 
 # ---------------------------------------------------------------------
@@ -225,7 +257,8 @@ def write_control(path: Path | str, rows: Iterable[ControlRow],
     execution.append(EXECUTION_COLUMNS)
     for record in executions:
         execution.append([record.timestamp, str(record.kind), record.profile,
-                          record.model_versions, record.parameters])
+                          record.model_versions, record.parameters, record.images,
+                          round(float(record.ms_per_image), 1), record.machine, record.threads])
         execution.cell(execution.max_row, 1).number_format = _DATETIME_FORMAT
 
     # Arquivo temporário na mesma pasta: a troca final é uma única operação

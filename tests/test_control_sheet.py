@@ -9,21 +9,25 @@ from openpyxl import load_workbook
 
 from meter_reader import control_sheet as cs
 from meter_reader.contracts import (REJECTION_CORRUPTED, TRIAGE_REJECTIONS, ControlRow,
-                                    Reason, Status, wrong_function)
+                                    MeterType, Reason, Review, Status, wrong_function)
 
-REVIEW = ControlRow("b.jpg", None, None, None, Status.NEEDS_REVIEW, Reason.LOW_CONFIDENCE)
-APPROVED = ControlRow("a.jpg", "00123A", "03", 4567, Status.APPROVED, None)
+REVIEW = ControlRow("b.jpg", None, None, None, Status.NEEDS_REVIEW, Reason.LOW_CONFIDENCE,
+                    MeterType.CYCLOMETRIC)
+APPROVED = ControlRow("a.jpg", "00123A", "03", 4567, Status.APPROVED, None, MeterType.DIGITAL)
 WRONG_FN = ControlRow("c.jpg", "A1", wrong_function("103"), 12,
-                      Status.NEEDS_REVIEW, Reason.WRONG_FUNCTION)
+                      Status.NEEDS_REVIEW, Reason.WRONG_FUNCTION, MeterType.DIGITAL)
 CORRUPTED = ControlRow.rejected("d.jpg", REJECTION_CORRUPTED)
 OTHER = ControlRow.rejected("e.jpg", TRIAGE_REJECTIONS["outros"])
-ROWS = [APPROVED, REVIEW, WRONG_FN, CORRUPTED, OTHER]
+VERIFIED = ControlRow("f.jpg", "B2", None, 89, Status.APPROVED, None, MeterType.CYCLOMETRIC,
+                      Review.VERIFIED)
+ROWS = [APPROVED, REVIEW, WRONG_FN, CORRUPTED, OTHER, VERIFIED]
 
 
 def _record(kind=cs.RunKind.FULL, hour=10) -> cs.ExecutionRecord:
     return cs.ExecutionRecord(datetime(2026, 11, 10, hour, 0, 0), kind, "CPU",
                               "triagem C4 ee4fc0309027; leitura provisorio",
-                              cs.PARAMETERS_DISABLED)
+                              cs.PARAMETERS_DISABLED, 6, 238.4,
+                              "Processador de teste; 8 núcleos lógicos; 16 GB de RAM", 4)
 
 
 def test_file_name_uses_batch_date() -> None:
@@ -45,23 +49,28 @@ def test_cells_follow_spec_text(tmp_path) -> None:
     assert wb.sheetnames == ["Controle", "Execução"]
     control = list(wb["Controle"].iter_rows(values_only=True))
     assert control[0] == cs.CONTROL_COLUMNS
-    # Aprovada: motivo vazio; número como texto, com zeros à esquerda
-    assert control[1] == ("a.jpg", "00123A", "03", 4567, "Processada com sucesso", None)
-    # Rejeitada: campos extraídos com o texto NAN
-    assert control[4] == ("d.jpg", "NAN", "NAN", "NAN", "Rejeitada - Corrompida",
-                          "Arquivo corrompido ou vazio")
+    # Aprovada automática: motivo e revisão vazios; número como texto, com zeros à esquerda
+    assert control[1] == ("a.jpg", "Digital", "00123A", "03", 4567, "Processada com sucesso",
+                          None, None)
+    # Rejeitada: sem tipo (N.A.) e campos extraídos com o texto NAN
+    assert control[4] == ("d.jpg", "N.A.", "NAN", "NAN", "NAN", "Rejeitada - Corrompida",
+                          "Arquivo corrompido ou vazio", None)
+    # Verificada por uma pessoa (R-a)
+    assert control[6][1] == "Ciclométrico" and control[6][7] == "Verificada manualmente"
     execution = list(wb["Execução"].iter_rows(values_only=True))
     assert execution[0] == cs.EXECUTION_COLUMNS
     assert execution[1][1:] == ("completo", "CPU", "triagem C4 ee4fc0309027; leitura provisorio",
-                                "desativada")
+                                "desativada", 6, 238.4,
+                                "Processador de teste; 8 núcleos lógicos; 16 GB de RAM", 4)
 
 
 def test_merge_replaces_in_place_and_appends() -> None:
     new_b = ControlRow.rejected("b.jpg", TRIAGE_REJECTIONS["multiplos"])
-    new_f = ControlRow.rejected("f.jpg", TRIAGE_REJECTIONS["indeterminado"])
-    merged = cs.merge_rows(ROWS, [new_f, new_b])
-    assert [r.photo_name for r in merged] == ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"]
-    assert merged[1] == new_b and merged[5] == new_f
+    new_g = ControlRow.rejected("g.jpg", TRIAGE_REJECTIONS["indeterminado"])
+    merged = cs.merge_rows(ROWS, [new_g, new_b])
+    assert [r.photo_name for r in merged] == ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg",
+                                              "f.jpg", "g.jpg"]
+    assert merged[1] == new_b and merged[6] == new_g
     assert merged[0] is APPROVED  # linhas não reprocessadas ficam intactas
 
 
@@ -76,7 +85,7 @@ def test_save_full_then_complementary(tmp_path) -> None:
     new_b = ControlRow.rejected("b.jpg", TRIAGE_REJECTIONS["outros"])
     cs.save_control(path, [new_b], _record(cs.RunKind.COMPLEMENTARY, hour=11))
     rows, executions = cs.read_control(path)
-    assert rows == [APPROVED, new_b, WRONG_FN, CORRUPTED, OTHER]
+    assert rows == [APPROVED, new_b, WRONG_FN, CORRUPTED, OTHER, VERIFIED]
     assert [e.kind for e in executions] == [cs.RunKind.FULL, cs.RunKind.COMPLEMENTARY]
 
 
@@ -94,24 +103,29 @@ def test_excel_edits_are_accepted(tmp_path) -> None:
     path = tmp_path / "c.xlsx"
     cs.write_control(path, [WRONG_FN], [_record()])
     wb = load_workbook(path)
-    wb["Controle"]["D2"] = 12.0
-    wb["Controle"].append([None] * 6)
+    wb["Controle"]["E2"] = 12.0
+    wb["Controle"].append([None] * len(cs.CONTROL_COLUMNS))
     wb.save(path)
     assert cs.read_control(path)[0] == [WRONG_FN]
 
 
-@pytest.mark.parametrize("cell, value", [("E3", "Aprovada"), ("D3", "doze"),
-                                         ("F2", "Confiança baixa"), ("A3", "a.jpg")])
+@pytest.mark.parametrize("cell, value", [("F3", "Aprovada"), ("E3", "doze"),
+                                         ("G2", "Confiança baixa"), ("A3", "a.jpg"),
+                                         ("B2", "Analógico"), ("B2", ""),
+                                         ("H3", "Conferida"), ("H3", "Verificada manualmente"),
+                                         ("B4", "Digital")])
 def test_invalid_cell_points_to_line_without_value(tmp_path, cell, value) -> None:
+    # H3: revisão de aprovada numa linha em verificação; B4: tipo numa corrompida
     path = tmp_path / "c.xlsx"
-    cs.write_control(path, [APPROVED, WRONG_FN], [_record()])
+    cs.write_control(path, [APPROVED, WRONG_FN, CORRUPTED], [_record()])
     wb = load_workbook(path)
     wb["Controle"][cell] = value
     wb.save(path)
     with pytest.raises(cs.ControlFileError) as info:
         cs.read_control(path)
     message = str(info.value)
-    assert value not in message
+    if value:
+        assert value not in message
     assert "linha" in message or "repetido" in message
 
 
@@ -119,7 +133,7 @@ def test_changed_header_is_refused(tmp_path) -> None:
     path = tmp_path / "c.xlsx"
     cs.write_control(path, ROWS, [_record()])
     wb = load_workbook(path)
-    wb["Controle"]["B1"] = "Medidor"
+    wb["Controle"]["C1"] = "Medidor"
     wb.save(path)
     with pytest.raises(cs.ControlFileError, match="cabeçalho"):
         cs.read_control(path)
@@ -141,16 +155,23 @@ def test_locked_file_keeps_original(tmp_path, monkeypatch) -> None:
     assert list(tmp_path.iterdir()) == [path]  # nenhum temporário deixado
 
 
+_VALID_RECORD = dict(timestamp=datetime(2026, 1, 1), kind=cs.RunKind.FULL, profile="CPU",
+                     model_versions="v", parameters="desativada", images=10,
+                     ms_per_image=100.0, machine="m", threads=4)
+
+
 @pytest.mark.parametrize("field, value", [("profile", "TPU"), ("model_versions", ""),
-                                          ("parameters", "ativa"), ("parameters", "sim")])
+                                          ("parameters", "ativa"), ("parameters", "sim"),
+                                          ("images", -1), ("images", 1.5), ("threads", True),
+                                          ("ms_per_image", -0.1), ("ms_per_image", "rápido"),
+                                          ("machine", "")])
 def test_execution_record_vocabulary(field, value) -> None:
-    kwargs = dict(timestamp=datetime(2026, 1, 1), kind=cs.RunKind.FULL, profile="CPU",
-                  model_versions="v", parameters="desativada")
+    kwargs = dict(_VALID_RECORD)
     kwargs[field] = value
     with pytest.raises(ValueError):
         cs.ExecutionRecord(**kwargs)
 
 
 def test_parameters_active_with_file_name() -> None:
-    cs.ExecutionRecord(datetime(2026, 1, 1), cs.RunKind.FULL, "GPU", "v",
-                       "ativa (Parametros.xlsx)")
+    cs.ExecutionRecord(**{**_VALID_RECORD, "profile": "GPU",
+                          "parameters": "ativa (Parametros.xlsx)"})

@@ -58,6 +58,41 @@ class Reason(StrEnum):
     HIGH_CRITICALITY = "Cliente de alta criticidade"
     OUT_OF_PARAMETERS = "Leitura fora dos Parâmetros"
 
+
+class MeterType(StrEnum):
+    """Coluna "Tipo do medidor" (spec 2.5, item 1.2; E114). None vale N.A."""
+
+    DIGITAL = "Digital"
+    CYCLOMETRIC = "Ciclométrico"
+
+
+# Texto da planilha quando nenhum tipo é determinado. Não é "NA": esse é o
+# marcador de ausência do SAP no BaseExtracao (E16).
+METER_TYPE_NONE = "N.A."
+
+# Tipo interno dos modelos (triagem e detector) -> coluna da planilha
+_METER_TYPE_BY_CODE = {"digital": MeterType.DIGITAL, "ciclometrico": MeterType.CYCLOMETRIC}
+
+
+def meter_type_of(code: str | None) -> MeterType | None:
+    """Converte o tipo dos modelos ("digital", "ciclometrico") para a coluna da planilha."""
+    if code is None:
+        return None
+    try:
+        return _METER_TYPE_BY_CODE[code]
+    except KeyError:
+        raise ValueError("Tipo de medidor fora do vocabulário.") from None
+
+
+class Review(StrEnum):
+    """Coluna "Revisão" (R-a, ET8). None: a linha é a decisão automática do software."""
+
+    VERIFIED = "Verificada manualmente"
+    NOT_CONSUMPTION = "Verificada - função não é consumo"
+    AUDIT_CONFIRMED = "Auditada - confirmada"
+    AUDIT_CORRECTED = "Auditada - corrigida"
+
+
 # Classes de saída da triagem, na ordem do contrato (spec v11, 2.5, item 5; E49).
 # No colapso binário, "medidor" soma as quatro primeiras.
 PRODUCT_CLASSES = ("digital", "ciclometrico", "indeterminado", "multiplos", "outros")
@@ -245,6 +280,13 @@ DESTINATION_FOLDERS: dict[Status, tuple[str, ...] | None] = {
     Status.NOT_PROCESSED: None,
 }
 
+# Status em que nenhum tipo é determinado (spec 2.5, item 1.2.2). A rejeição pela
+# segunda porta ("Indeterminação do tipo de medidor") também fica sem tipo; ela é
+# conferida pelo motivo, porque divide o status com "Falha na extração".
+_TYPELESS_STATUSES = frozenset({Status.REJECTED_OTHER, Status.REJECTED_MULTIPLE,
+                                Status.REJECTED_CORRUPTED, Status.REJECTED_NOT_LISTED})
+_APPROVED_REVIEWS = frozenset({Review.VERIFIED, Review.AUDIT_CONFIRMED, Review.AUDIT_CORRECTED})
+
 # Status em que todos os campos extraídos ficam NAN (spec 2.5, itens 2.3,
 # 2.4, 6, 7, 9, 10.2 e 11.1)
 _EMPTY_FIELD_STATUSES = frozenset(STATUS_REASONS) - {Status.APPROVED, Status.NEEDS_REVIEW}
@@ -270,6 +312,8 @@ class ControlRow:
     reading: int | None
     status: Status
     reason: Reason | None  # None só em "Processada com sucesso"
+    meter_type: MeterType | None = None  # None: N.A.
+    review: Review | None = None  # None: decisão automática
 
     def __post_init__(self) -> None:
         if not self.photo_name:
@@ -297,11 +341,22 @@ class ControlRow:
                 raise ValueError("Uma aprovação exige número do medidor e leitura.")
             if self.function not in (None, FUNCTION_OK):
                 raise ValueError("Uma aprovação não pode ter função incorreta.")
+        if self.meter_type is not None:
+            if self.status in _TYPELESS_STATUSES or self.reason is Reason.INDETERMINATE_TYPE:
+                raise ValueError("Este status não tem tipo de medidor.")
+        if self.review in _APPROVED_REVIEWS and self.status is not Status.APPROVED:
+            raise ValueError("Verificação e auditoria só existem em linhas aprovadas.")
+        if self.review is Review.NOT_CONSUMPTION and (
+                self.status is not Status.NEEDS_REVIEW or self.reason is not Reason.WRONG_FUNCTION
+                or self.reading is not None or self.meter_type is not MeterType.DIGITAL):
+            raise ValueError("\"Função não é consumo\" só vale num digital em verificação, "
+                             "com o motivo de função e sem leitura.")
 
     @classmethod
-    def rejected(cls, photo_name: str, rejection: Rejection) -> ControlRow:
+    def rejected(cls, photo_name: str, rejection: Rejection,
+                 meter_type: MeterType | None = None) -> ControlRow:
         """Linha de uma rejeição (ou de "Não processada"), com os campos NAN."""
-        return cls(photo_name, None, None, None, rejection.status, rejection.reason)
+        return cls(photo_name, None, None, None, rejection.status, rejection.reason, meter_type)
 
     @property
     def destination(self) -> tuple[str, ...] | None:

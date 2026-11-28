@@ -289,3 +289,67 @@ def test_new_reason_goes_to_review_after_type_mismatch() -> None:
     assert Reason.CONSUMPTION_NOT_IDENTIFIED in STATUS_REASONS[Status.NEEDS_REVIEW]
     assert (REJECTION_NO_FIELD.status, REJECTION_NO_FIELD.reason) == (
         Status.REJECTED_LOW_QUALITY, Reason.INDETERMINATE_TYPE)
+
+
+# ---------------------------------------------------------------------
+# Tipo do medidor e Revisão (E114; R-a, ET8)
+# ---------------------------------------------------------------------
+
+from meter_reader.contracts import (REJECTION_NO_FIELD, ControlRow, MeterType,  # noqa: E402
+                                    Rejection, Review, meter_type_of, wrong_function)
+
+
+def test_meter_type_texts_match_spec() -> None:
+    assert [t.value for t in MeterType] == ["Digital", "Ciclométrico"]
+    assert meter_type_of("digital") is MeterType.DIGITAL
+    assert meter_type_of("ciclometrico") is MeterType.CYCLOMETRIC
+    assert meter_type_of(None) is None
+    with pytest.raises(ValueError):
+        meter_type_of("ponteiro")
+
+
+def test_review_texts() -> None:
+    assert [r.value for r in Review] == [
+        "Verificada manualmente", "Verificada - função não é consumo",
+        "Auditada - confirmada", "Auditada - corrigida"]
+
+
+@pytest.mark.parametrize("rejection", [Rejection(Status.REJECTED_OTHER, Reason.NOT_A_METER),
+                                       Rejection(Status.REJECTED_MULTIPLE, Reason.MULTIPLE_METERS),
+                                       Rejection(Status.REJECTED_CORRUPTED, Reason.CORRUPTED),
+                                       Rejection(Status.REJECTED_NOT_LISTED,
+                                                 Reason.NOT_IN_EXTRACTION),
+                                       REJECTION_NO_FIELD])
+def test_typeless_rows_refuse_a_meter_type(rejection) -> None:
+    # Spec 2.5, item 1.2.2: N.A. em outros, múltiplos, indeterminado, corrompida e não listada
+    with pytest.raises(ValueError, match="tipo"):
+        ControlRow.rejected("a.jpg", rejection, MeterType.DIGITAL)
+
+
+def test_extraction_failure_keeps_the_meter_type() -> None:
+    row = ControlRow("a.jpg", None, None, None, Status.REJECTED_LOW_QUALITY,
+                     Reason.EXTRACTION_FAILURE, MeterType.CYCLOMETRIC)
+    assert row.meter_type is MeterType.CYCLOMETRIC
+
+
+@pytest.mark.parametrize("review", [Review.VERIFIED, Review.AUDIT_CONFIRMED,
+                                    Review.AUDIT_CORRECTED])
+def test_verification_and_audit_only_on_approved_rows(review) -> None:
+    ControlRow("a.jpg", "A1", None, 10, Status.APPROVED, None, MeterType.CYCLOMETRIC, review)
+    with pytest.raises(ValueError, match="aprovadas"):
+        ControlRow("a.jpg", "A1", None, 10, Status.NEEDS_REVIEW, Reason.LOW_CONFIDENCE,
+                   MeterType.CYCLOMETRIC, review)
+
+
+def test_not_consumption_review_rules() -> None:
+    # Digital em verificação, motivo de função e consumo NAN (D8′)
+    ControlRow("a.jpg", "A1", wrong_function("103"), None, Status.NEEDS_REVIEW,
+               Reason.WRONG_FUNCTION, MeterType.DIGITAL, Review.NOT_CONSUMPTION)
+    for bad in (dict(reading=10), dict(meter_type=MeterType.CYCLOMETRIC),
+                dict(reason=Reason.LOW_CONFIDENCE)):
+        kwargs = dict(photo_name="a.jpg", meter_number="A1", function=None, reading=None,
+                      status=Status.NEEDS_REVIEW, reason=Reason.WRONG_FUNCTION,
+                      meter_type=MeterType.DIGITAL, review=Review.NOT_CONSUMPTION)
+        kwargs.update(bad)
+        with pytest.raises(ValueError, match="consumo"):
+            ControlRow(**kwargs)

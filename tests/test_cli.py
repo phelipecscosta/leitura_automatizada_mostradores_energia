@@ -97,6 +97,9 @@ def test_full_run_moves_saves_and_reports(env) -> None:
     rows, executions = read_control(result.control_path)
     assert len(rows) == 4 and len(executions) == 1
     assert executions[0].model_versions == "triagem C4 teste; detector teste; leitura provisorio"
+    # Medida do hardware (E115): imagens lidas, tempo, máquina e threads
+    assert executions[0].images == 4 and executions[0].threads >= 1
+    assert executions[0].ms_per_image >= 0 and "núcleos lógicos" in executions[0].machine
     assert "gerada" in result.feedback and "Leitura: provisória" in result.feedback
     assert "medidor1" not in result.feedback
 

@@ -208,3 +208,43 @@ def test_reading_stage_cannot_return_another_photo(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="outra foto"):
         _one(tmp_path, reader=WrongReading())
+
+
+# ---------------------------------------------------------------------
+# Tipo do medidor (spec 2.5, item 1.2; E114)
+# ---------------------------------------------------------------------
+
+from meter_reader.contracts import MeterType  # noqa: E402
+
+
+def test_rejections_before_the_detector_have_no_type(tmp_path) -> None:
+    black = _black_image(tmp_path / "preta.jpg")
+    orphan = _noise_image(tmp_path / "orfa.jpg")
+    other = _noise_image(tmp_path / "poste.jpg")
+    blank = _noise_image(tmp_path / "sem_campo.jpg")
+    rows = process_images([black, orphan, other, blank],
+                          _batch("preta.jpg", "poste.jpg", "sem_campo.jpg"),
+                          FakeTriage({"poste.jpg": "outros"}),
+                          FakeDetector({"sem_campo.jpg": detection(passes=False)}), SpyReading())
+    assert [r.meter_type for r in rows] == [None, None, None, None]
+
+
+def test_type_comes_from_the_detector_when_it_decides(tmp_path) -> None:
+    # Tipo divergente: vale o do detector (E114)
+    row = _one(tmp_path, triage=FakeTriage(meter_type="ciclometrico"))  # detector: digital
+    assert row.reason is Reason.TYPE_MISMATCH and row.meter_type is MeterType.DIGITAL
+
+
+def test_type_falls_back_to_the_triage_without_a_display(tmp_path) -> None:
+    # Só número de série: o detector não dá a família, vale a triagem
+    row = _one(tmp_path, triage=FakeTriage(meter_type="ciclometrico"),
+               detector=FakeDetector({"a.jpg": detection(family=None)}))
+    assert row.meter_type is MeterType.CYCLOMETRIC
+
+
+def test_reader_rows_receive_the_type(tmp_path) -> None:
+    det = detection(family="ciclometrico", ambiguity=AMBIGUOUS_SAME_CLASS)
+    ambiguous = _one(tmp_path, triage=FakeTriage(meter_type="ciclometrico"),
+                     detector=FakeDetector({"a.jpg": det}))
+    assert ambiguous.meter_type is MeterType.CYCLOMETRIC
+    assert _one(tmp_path).meter_type is MeterType.DIGITAL
