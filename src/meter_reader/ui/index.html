@@ -15,11 +15,11 @@
     --color-error: #D74343;
     --color-background: #FFFFFF;
     --color-background-soft: #F7F8F7;
+    --color-background-warm: #FFF5EC;
     --color-text-primary: #1E2822;
     --color-text-secondary: #66706A;
     --color-border: #ECEFEC;
-    --radius-md: 16px;
-    --radius-pill: 999px;
+    --radius-sm: 8px; --radius-md: 16px; --radius-lg: 24px; --radius-pill: 999px;
     --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
     --space-6: 32px; --space-7: 48px;
   }
@@ -40,42 +40,59 @@
        color: var(--color-primary-dark); }
   .subtitle { color: var(--color-text-secondary); margin: var(--space-2) 0 0; }
   main { padding: var(--space-6) var(--space-7); display: grid; gap: var(--space-5);
-         grid-template-columns: minmax(320px, 1fr) minmax(320px, 2fr); }
+         grid-template-columns: minmax(300px, 1fr) minmax(360px, 2fr); align-items: start; }
   .card {
     background: var(--color-background);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     padding: var(--space-5);
   }
+  .wide { grid-column: 1 / -1; }
   h2 { font-size: 20px; line-height: 28px; font-weight: 600; margin: 0 0 var(--space-4); }
   .actions { display: flex; flex-direction: column; gap: var(--space-4); }
+  .row { display: flex; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-4); }
   button {
     font: inherit; font-weight: 600; cursor: pointer;
     border-radius: var(--radius-pill); padding: 12px 24px;
-    transition: opacity 200ms ease;
+    transition: opacity 200ms ease, background 200ms ease;
   }
   button:disabled { opacity: 0.45; cursor: default; }
   .primary { background: var(--color-primary); color: #FFFFFF; border: 0; }
   .secondary { background: transparent; color: var(--color-primary-dark);
                border: 1.5px solid var(--color-primary); }
   .big { font-size: 18px; padding: 16px 32px; }
-  .progress { height: 12px; background: var(--color-border);
+  .progress { height: 12px; background: var(--color-border); position: relative;
               border-radius: var(--radius-pill); overflow: hidden; margin: var(--space-4) 0; }
   .progress > div { height: 100%; width: 0; background: var(--color-primary);
                     transition: width 200ms ease; }
+  .progress.indeterminate > div { width: 30%; position: absolute;
+                                  animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { left: -30%; } to { left: 100%; } }
   .muted { color: var(--color-text-secondary); font-size: 14px; line-height: 20px; }
   .error { color: var(--color-error); }
-  .hidden { display: none; }
-  .proof { grid-column: 1 / -1; }
-  .proof input { font: inherit; padding: 8px 12px; border: 1.5px solid var(--color-border);
-                 border-radius: 8px; width: 240px; text-transform: uppercase; }
-  .proof input:focus { outline: none; border-color: var(--color-primary); }
-  .chips { display: flex; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-4) 0; }
-  .chip { border: 1px solid var(--color-border); border-radius: var(--radius-pill);
-          padding: 4px 12px; font-size: 14px; }
-  #log { font-family: Consolas, monospace; font-size: 13px; line-height: 20px;
-         white-space: pre-wrap; color: var(--color-text-secondary); max-height: 140px;
-         overflow: auto; margin: 0; }
+  .hidden { display: none !important; }
+  .cards { display: grid; gap: var(--space-3);
+           grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .kpi { border: 1px solid var(--color-border); border-radius: var(--radius-md);
+         padding: var(--space-4); }
+  .kpi .count { font-size: 32px; line-height: 40px; font-weight: 600; }
+  .kpi .percent { font-size: 14px; font-weight: 500; color: var(--color-text-secondary); }
+  .kpi .label { font-size: 14px; line-height: 20px; color: var(--color-text-secondary);
+                margin-top: var(--space-2); }
+  .kpi.ok { border-left: 4px solid var(--color-primary); }
+  .kpi.review { border-left: 4px solid var(--color-accent); background: var(--color-background-warm); }
+  .kpi.total { border-left: 4px solid var(--color-primary-dark); }
+  .notice { background: var(--color-background-warm); border-radius: var(--radius-sm);
+            padding: var(--space-3) var(--space-4); white-space: pre-wrap; font-size: 14px; }
+  /* Janela de diálogo (pop-up) */
+  .overlay { position: fixed; inset: 0; background: rgba(30, 40, 34, 0.35);
+             display: flex; align-items: center; justify-content: center; z-index: 10; }
+  .dialog { background: var(--color-background); border-radius: var(--radius-lg);
+            padding: var(--space-6); width: min(640px, 90vw); max-height: 80vh; overflow: auto; }
+  .dialog h2 { margin-bottom: var(--space-3); }
+  .dialog ul { margin: var(--space-3) 0; padding-left: var(--space-5);
+               font-size: 14px; line-height: 20px; }
+  .dialog .row { justify-content: flex-end; }
 </style>
 </head>
 <body>
@@ -100,25 +117,70 @@
     <button id="cancel" class="secondary hidden">Cancelar</button>
   </section>
 
-  <!-- Prova da T8.1: teclas do painel de revisão no WebView2. Sai na T8.5a. -->
-  <section class="card proof">
-    <h2>Prova de teclado (só nesta etapa)</h2>
-    <p class="muted">Pressione Caps Lock, espaço e Esc com e sem a caixa ativa.
-      Digite letras minúsculas na caixa: elas devem aparecer em maiúsculas.</p>
-    <input id="field" placeholder="Número de série" autocomplete="off">
-    <div class="chips">
-      <span class="chip" id="frames">Molduras: ligadas</span>
-      <span class="chip" id="enhance">Realce: Original</span>
-      <span class="chip" id="caps">Caps Lock: ?</span>
+  <section id="result" class="card wide hidden" aria-live="polite">
+    <h2 id="result-title">Processamento concluído</h2>
+    <p id="result-sheet" class="muted"></p>
+    <div id="cards" class="cards"></div>
+    <p id="result-notes" class="muted"></p>
+    <p id="result-warning" class="notice hidden"></p>
+    <p id="result-performance" class="muted"></p>
+    <div class="row">
+      <button id="open-sheet" class="secondary">Abrir a planilha de controle</button>
+      <button id="review" class="primary hidden">Iniciar verificação manual pendente</button>
     </div>
-    <pre id="log"></pre>
   </section>
 </main>
+
+<div id="overlay" class="overlay hidden">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <h2 id="dialog-title"></h2>
+    <p id="dialog-text"></p>
+    <ul id="dialog-list" class="hidden"></ul>
+    <div id="dialog-buttons" class="row"></div>
+  </div>
+</div>
+
 <script>
   const $ = (id) => document.getElementById(id);
   const api = () => window.pywebview.api;
-  const ENHANCE = ["Original", "Autocontraste", "CLAHE", "Negativo"];
-  let poll = null, frames = true, enhance = 0;
+  const CANCEL = Symbol("cancelar");
+  let poll = null, started = null;
+
+  // ------------------------------------------------------------------
+  // Janela de diálogo: devolve o valor do botão escolhido (Esc devolve null)
+  // ------------------------------------------------------------------
+  function dialog({ title, text = "", list = null, buttons }) {
+    return new Promise((resolve) => {
+      $("dialog-title").textContent = title;
+      $("dialog-text").textContent = text;
+      $("dialog-list").replaceChildren(...(list || []).map((item) => {
+        const li = document.createElement("li");
+        li.textContent = item;
+        return li;
+      }));
+      $("dialog-list").classList.toggle("hidden", !list);
+      const close = (value) => {
+        $("overlay").classList.add("hidden");
+        document.removeEventListener("keydown", onKey);
+        resolve(value);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") close(null);
+        if (e.key === "Enter") close(buttons[0].value);
+      };
+      $("dialog-buttons").replaceChildren(...buttons.map((b, i) => {
+        const el = document.createElement("button");
+        el.textContent = b.label;
+        el.className = i === 0 ? "primary" : "secondary";
+        el.addEventListener("click", () => close(b.value));
+        return el;
+      }));
+      document.addEventListener("keydown", onKey);
+      $("overlay").classList.remove("hidden");
+      $("dialog-buttons").firstChild.focus();
+    });
+  }
+  const notice = (title, text) => dialog({ title, text, buttons: [{ label: "Ok", value: true }] });
 
   function setStatus(text, isError = false) {
     $("status").textContent = text;
@@ -128,9 +190,8 @@
     $("analyze").disabled = on;
     $("audit").disabled = on;
     $("cancel").classList.toggle("hidden", !on);
-    $("progress").classList.toggle("hidden", !on && $("bar").style.width === "");
+    $("progress").classList.toggle("hidden", !on);
   }
-  const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).pop();
 
   window.addEventListener("pywebviewready", () => {
     setStatus("Pronto. Escolha uma ação.");
@@ -138,57 +199,137 @@
     $("audit").disabled = false;
   });
 
+  // ------------------------------------------------------------------
+  // Analisar fotos (spec 2.4, ações 3 a 7)
+  // ------------------------------------------------------------------
+  async function askParameters() {
+    for (;;) {
+      const choice = await dialog({
+        title: "Planilha de Parâmetros",
+        text: "Deseja carregar a planilha de Parâmetros?",
+        buttons: [{ label: "Carregar", value: "load" }, { label: "Pular", value: "skip" },
+                  { label: "Baixar modelo da planilha", value: "template" }],
+      });
+      if (choice === null) return CANCEL;
+      if (choice === "skip") return null;
+      if (choice === "template") {
+        const saved = await api().save_template();
+        await notice("Modelo da planilha", saved.message);
+        continue;
+      }
+      for (;;) {
+        const path = await api().pick_parameters_file();
+        if (!path) break;  // volta à pergunta
+        const check = await api().check_parameters(path);
+        if (check.valid) return path;
+        const next = await dialog({
+          title: "Planilha de Parâmetros inválida",
+          text: `Foram encontrados problemas em ${check.name}:`,
+          list: check.problems,
+          buttons: [{ label: "Corrigir e carregar novamente", value: "again" },
+                    { label: "Seguir sem Parâmetros", value: "skip" }],
+        });
+        if (next === null) return CANCEL;
+        if (next === "skip") return null;
+      }
+    }
+  }
+
   $("analyze").addEventListener("click", async () => {
+    $("result").classList.add("hidden");
     const folder = await api().pick_folder();
     if (!folder) { setStatus("Seleção da pasta cancelada."); return; }
+    const photos = await api().check_folder(folder);
+    if (!photos.ok) { setStatus(photos.error, true); await notice("Pasta das fotos", photos.error); return; }
+    setStatus(`Pasta "${photos.name}": ${photos.count} imagens. Agora escolha o BaseExtracao.`);
     const base = await api().pick_extraction_file();
     if (!base) { setStatus("Seleção do BaseExtracao cancelada."); return; }
-    $("detail").textContent = `Pasta: ${lastPart(folder)} · Arquivo: ${lastPart(base)}`;
-    if (!(await api().start_proof())) { setStatus("Já há uma tarefa em andamento.", true); return; }
-    setStatus("Processando (tarefa de prova)…");
+    const lot = await api().check_lot(base);
+    if (!lot.ok) { setStatus(lot.error, true); await notice("BaseExtracao inválido", lot.error); return; }
+    const parameters = await askParameters();
+    if (parameters === CANCEL) { setStatus("Análise não iniciada."); return; }
+    let complementary = false;
+    if (lot.processed) {
+      const go = await dialog({ title: "Lote já processado", text: lot.message,
+        buttons: [{ label: "Continuar", value: true }, { label: "Fechar", value: false }] });
+      if (!go) { setStatus("Análise não iniciada."); return; }
+      complementary = true;
+    }
+    if (!(await api().start_analysis(folder, base, parameters, complementary))) {
+      setStatus("Já há uma tarefa em andamento.", true);
+      return;
+    }
+    $("detail").textContent = `Pasta "${photos.name}" · ${photos.count} imagens · lote ${lot.lot}`
+      + (parameters ? " · com Parâmetros" : "");
+    setStatus("Preparando…");
     $("bar").style.width = "0%";
+    started = null;
     busy(true);
-    poll = setInterval(refresh, 200);
+    poll = setInterval(refresh, 250);
   });
 
-  $("audit").addEventListener("click", () => setStatus("Auditar entra na T8.6."));
-  $("cancel").addEventListener("click", () => api().cancel_task());
+  function remaining(done, total) {
+    // Estimativa pelo ritmo desde a primeira foto concluída
+    const now = Date.now();
+    if (!started) { started = { t: now, done }; return ""; }
+    const rate = (done - started.done) / ((now - started.t) / 1000);
+    if (!(rate > 0)) return "";
+    const seconds = Math.round((total - done) / rate);
+    return seconds >= 90 ? ` · cerca de ${Math.round(seconds / 60)} min restantes`
+                         : ` · cerca de ${seconds} s restantes`;
+  }
 
   async function refresh() {
     const s = await api().task_state();
-    const pct = s.total ? Math.round(100 * s.done / s.total) : 0;
-    $("bar").style.width = pct + "%";
-    if (s.running) { setStatus(`${s.message} (${pct}%)`); return; }
+    const photos = s.message.startsWith("Foto ") && s.total > 0;
+    $("progress").classList.toggle("indeterminate", !photos);
+    if (photos) $("bar").style.width = Math.round(100 * s.done / s.total) + "%";
+    if (s.running) {
+      setStatus(s.message + (photos ? remaining(s.done, s.total) : ""));
+      return;
+    }
     clearInterval(poll);
     busy(false);
-    if (s.error) setStatus(s.error, true);
-    else if (s.cancelled) setStatus("Tarefa cancelada. Nada foi alterado.");
-    else setStatus("Tarefa de prova concluída.");
+    if (s.error) { setStatus(s.error, !s.cancelled); return; }
+    showResult(s.result);
   }
 
-  // Prova de teclado: as regras das interpretações 2 e 6 (ET8)
-  $("field").addEventListener("input", (e) => {
-    e.target.value = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  $("cancel").addEventListener("click", () => {
+    api().cancel_task();
+    setStatus("Cancelando: as fotos em andamento terminam e nada é gravado…");
   });
-  document.addEventListener("keydown", (e) => {
-    const typing = document.activeElement === $("field");
-    $("caps").textContent = "Caps Lock: " + (e.getModifierState("CapsLock") ? "ligado" : "desligado");
-    if (e.key === "CapsLock") {
-      frames = !frames;
-      $("frames").textContent = "Molduras: " + (frames ? "ligadas" : "desligadas");
-    } else if (e.code === "Space") {
-      e.preventDefault();  // nenhum campo aceita espaço
-      enhance = (enhance + 1) % ENHANCE.length;
-      $("enhance").textContent = "Realce: " + ENHANCE[enhance];
-    } else if (e.key === "Escape") {
-      if (typing) $("field").blur();
-    } else if (!typing && (e.key === "r" || e.key === "R")) {
-      enhance = 0;
-      $("enhance").textContent = "Realce: Original";
-    }
-    const line = `${e.key} (${e.code}) · caixa ativa: ${typing ? "sim" : "não"}`;
-    $("log").textContent = line + "\n" + $("log").textContent.split("\n").slice(0, 7).join("\n");
+
+  // ------------------------------------------------------------------
+  // Feedback do processamento (spec 2.4, ação 6)
+  // ------------------------------------------------------------------
+  function showResult(r) {
+    setStatus(r.message);
+    $("result-title").textContent = r.message;
+    $("result-sheet").textContent = r.sheet;
+    $("cards").replaceChildren(...r.cards.map((c) => {
+      const el = document.createElement("div");
+      el.className = "kpi " + c.kind;
+      el.innerHTML = '<div class="count"></div><div class="percent"></div><div class="label"></div>';
+      el.querySelector(".count").textContent = c.count;
+      el.querySelector(".percent").textContent = c.percent;
+      el.querySelector(".label").textContent = c.label;
+      return el;
+    }));
+    $("result-notes").textContent = r.notes.join(" · ");
+    $("result-warning").textContent = r.warning;
+    $("result-warning").classList.toggle("hidden", !r.warning);
+    $("result-performance").textContent = r.performance;
+    $("review").classList.toggle("hidden", !r.needs_review);
+    $("result").classList.remove("hidden");
+  }
+
+  $("open-sheet").addEventListener("click", async () => {
+    if (!(await api().open_control())) notice("Planilha", "Não foi possível abrir a planilha.");
   });
+  $("review").addEventListener("click", () => notice("Verificação manual",
+    "A verificação manual entra na próxima tarefa (T8.5)."));
+  $("audit").addEventListener("click", () => notice("Auditar",
+    "A auditoria entra numa próxima tarefa (T8.6)."));
 </script>
 </body>
 </html>

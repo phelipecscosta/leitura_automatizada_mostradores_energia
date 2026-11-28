@@ -1,9 +1,13 @@
-"""Tarefa em segundo plano da interface (E115; ET8, T8.1).
+"""Tarefa em segundo plano da interface (E115; ET8, T8.1 e T8.4b).
 
 Uma tarefa por vez, numa thread própria, para que a janela não trave durante um
 processamento longo. A interface não recebe chamadas da thread: ela consulta o
 estado (`snapshot`) em intervalos curtos. O cancelamento é cooperativo: a tarefa
 consulta `cancelled()` entre os passos e para no próximo ponto seguro.
+
+Erros: as exceções listadas em `user_errors` têm mensagens escritas para o
+utilizador, sem valores do cliente, e são exibidas como estão. Qualquer outra vira
+uma mensagem genérica, porque o texto pode conter caminhos ou valores do cliente.
 """
 
 from __future__ import annotations
@@ -13,13 +17,11 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-# Assinaturas que a tarefa recebe: progress(feitos, mensagem) e cancelled() -> bool
-Progress = Callable[[int, str], None]
+# Assinaturas que a tarefa recebe: progress(feitos, mensagem, total) e cancelled() -> bool
+Progress = Callable[..., None]
 Cancelled = Callable[[], bool]
-Job = Callable[[Progress, Cancelled], None]
+Job = Callable[[Progress, Cancelled], object]
 
-# Mensagem exibida quando a tarefa falha por um erro não previsto. O texto da
-# exceção não é mostrado, porque pode conter caminhos ou valores do cliente.
 UNEXPECTED_ERROR = "A tarefa parou por um erro inesperado."
 
 
@@ -33,6 +35,7 @@ class TaskState:
     message: str = ""
     cancelled: bool = False
     error: str | None = None
+    result: object = None  # o que a tarefa devolveu (já pronto para JSON)
 
 
 class BackgroundTask:
@@ -44,32 +47,38 @@ class BackgroundTask:
         self._cancel = threading.Event()
         self._thread: threading.Thread | None = None
 
-    def start(self, job: Job, total: int) -> bool:
+    def start(self, job: Job, total: int = 0,
+              user_errors: tuple[type[BaseException], ...] = ()) -> bool:
         """Inicia a tarefa; devolve False se outra ainda estiver rodando."""
         with self._lock:
             if self._state.running:
                 return False
             self._state = TaskState(running=True, total=total)
             self._cancel.clear()
-        self._thread = threading.Thread(target=self._run, args=(job,), daemon=True)
+        self._thread = threading.Thread(target=self._run, args=(job, user_errors), daemon=True)
         self._thread.start()
         return True
 
-    def _run(self, job: Job) -> None:
-        error = None
+    def _run(self, job: Job, user_errors) -> None:
+        error, result = None, None
         try:
-            job(self._progress, self._cancel.is_set)
+            result = job(self._progress, self._cancel.is_set)
+        except user_errors as exc:
+            error = str(exc)
         except Exception:  # noqa: BLE001 — a interface precisa saber que parou
             error = UNEXPECTED_ERROR
         with self._lock:
             self._state.running = False
             self._state.cancelled = self._cancel.is_set()
             self._state.error = error
+            self._state.result = result
 
-    def _progress(self, done: int, message: str = "") -> None:
+    def _progress(self, done: int, message: str = "", total: int | None = None) -> None:
         with self._lock:
             self._state.done = done
             self._state.message = message
+            if total is not None:
+                self._state.total = total
 
     def cancel(self) -> None:
         """Pede o cancelamento; a tarefa para no próximo ponto seguro."""
@@ -88,7 +97,7 @@ class BackgroundTask:
 
 def proof_job(progress: Progress, cancelled: Cancelled, steps: int = 50,
               delay: float = 0.05) -> None:
-    """Tarefa de prova da T8.1: só avança o progresso. Sai na T8.4."""
+    """Tarefa de prova da T8.1 (usada nos testes da fila)."""
     for i in range(steps):
         if cancelled():
             return

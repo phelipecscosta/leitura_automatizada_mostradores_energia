@@ -58,3 +58,26 @@ def test_error_message_never_shows_the_exception_text() -> None:
     state = task.snapshot()
     assert state["error"] == UNEXPECTED_ERROR
     assert "foto" not in state["error"]
+
+
+def test_user_errors_show_their_message_and_results_are_kept() -> None:
+    task = BackgroundTask()
+
+    class Readable(ValueError):
+        pass
+
+    def failing(progress, cancelled):
+        raise Readable("A pasta das fotos não existe.")
+
+    task.start(failing, user_errors=(Readable,))
+    task.wait(5)
+    assert task.snapshot()["error"] == "A pasta das fotos não existe."
+
+    def ok(progress, cancelled):
+        progress(3, "feito", total=3)
+        return {"aprovadas": 2}
+
+    task.start(ok)
+    task.wait(5)
+    state = task.snapshot()
+    assert state["result"] == {"aprovadas": 2} and (state["done"], state["total"]) == (3, 3)
