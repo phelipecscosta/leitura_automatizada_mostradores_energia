@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Leitura de medidores</title>
+<!-- Interface do software (E12). Segue o 06_mini_design_system: tokens de cor,
+     tipografia, espaçamento em múltiplos de 8, cards sem sombra e botões pill.
+     Nenhum dado do cliente neste arquivo (exceção nominal no .gitignore, D5). -->
+<style>
+  :root {
+    --color-primary: #00A443;
+    --color-primary-dark: #00402A;
+    --color-secondary: #0DA9FF;
+    --color-accent: #FF9C1A;
+    --color-error: #D74343;
+    --color-background: #FFFFFF;
+    --color-background-soft: #F7F8F7;
+    --color-text-primary: #1E2822;
+    --color-text-secondary: #66706A;
+    --color-border: #ECEFEC;
+    --radius-md: 16px;
+    --radius-pill: 999px;
+    --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+    --space-6: 32px; --space-7: 48px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Manrope", "Inter", "Segoe UI", sans-serif;
+    font-size: 16px; line-height: 24px;
+    color: var(--color-text-primary);
+    background: var(--color-background-soft);
+  }
+  header {
+    background: var(--color-background);
+    border-bottom: 1px solid var(--color-border);
+    padding: var(--space-5) var(--space-7);
+  }
+  h1 { font-size: 32px; line-height: 40px; font-weight: 600; margin: 0;
+       color: var(--color-primary-dark); }
+  .subtitle { color: var(--color-text-secondary); margin: var(--space-2) 0 0; }
+  main { padding: var(--space-6) var(--space-7); display: grid; gap: var(--space-5);
+         grid-template-columns: minmax(320px, 1fr) minmax(320px, 2fr); }
+  .card {
+    background: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: var(--space-5);
+  }
+  h2 { font-size: 20px; line-height: 28px; font-weight: 600; margin: 0 0 var(--space-4); }
+  .actions { display: flex; flex-direction: column; gap: var(--space-4); }
+  button {
+    font: inherit; font-weight: 600; cursor: pointer;
+    border-radius: var(--radius-pill); padding: 12px 24px;
+    transition: opacity 200ms ease;
+  }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .primary { background: var(--color-primary); color: #FFFFFF; border: 0; }
+  .secondary { background: transparent; color: var(--color-primary-dark);
+               border: 1.5px solid var(--color-primary); }
+  .big { font-size: 18px; padding: 16px 32px; }
+  .progress { height: 12px; background: var(--color-border);
+              border-radius: var(--radius-pill); overflow: hidden; margin: var(--space-4) 0; }
+  .progress > div { height: 100%; width: 0; background: var(--color-primary);
+                    transition: width 200ms ease; }
+  .muted { color: var(--color-text-secondary); font-size: 14px; line-height: 20px; }
+  .error { color: var(--color-error); }
+  .hidden { display: none; }
+  .proof { grid-column: 1 / -1; }
+  .proof input { font: inherit; padding: 8px 12px; border: 1.5px solid var(--color-border);
+                 border-radius: 8px; width: 240px; text-transform: uppercase; }
+  .proof input:focus { outline: none; border-color: var(--color-primary); }
+  .chips { display: flex; gap: var(--space-3); flex-wrap: wrap; margin: var(--space-4) 0; }
+  .chip { border: 1px solid var(--color-border); border-radius: var(--radius-pill);
+          padding: 4px 12px; font-size: 14px; }
+  #log { font-family: Consolas, monospace; font-size: 13px; line-height: 20px;
+         white-space: pre-wrap; color: var(--color-text-secondary); max-height: 140px;
+         overflow: auto; margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Leitura de medidores</h1>
+  <p class="subtitle">Confira as leituras das fotos de um lote em poucos cliques.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>O que você quer fazer?</h2>
+    <div class="actions">
+      <button id="analyze" class="primary big" disabled>Analisar fotos</button>
+      <button id="audit" class="secondary big" disabled>Auditar</button>
+    </div>
+  </section>
+
+  <section class="card" aria-live="polite">
+    <h2>Andamento</h2>
+    <p id="status">Abrindo…</p>
+    <div id="progress" class="progress hidden"><div id="bar"></div></div>
+    <p id="detail" class="muted"></p>
+    <button id="cancel" class="secondary hidden">Cancelar</button>
+  </section>
+
+  <!-- Prova da T8.1: teclas do painel de revisão no WebView2. Sai na T8.5a. -->
+  <section class="card proof">
+    <h2>Prova de teclado (só nesta etapa)</h2>
+    <p class="muted">Pressione Caps Lock, espaço e Esc com e sem a caixa ativa.
+      Digite letras minúsculas na caixa: elas devem aparecer em maiúsculas.</p>
+    <input id="field" placeholder="Número de série" autocomplete="off">
+    <div class="chips">
+      <span class="chip" id="frames">Molduras: ligadas</span>
+      <span class="chip" id="enhance">Realce: Original</span>
+      <span class="chip" id="caps">Caps Lock: ?</span>
+    </div>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const api = () => window.pywebview.api;
+  const ENHANCE = ["Original", "Autocontraste", "CLAHE", "Negativo"];
+  let poll = null, frames = true, enhance = 0;
+
+  function setStatus(text, isError = false) {
+    $("status").textContent = text;
+    $("status").className = isError ? "error" : "";
+  }
+  function busy(on) {
+    $("analyze").disabled = on;
+    $("audit").disabled = on;
+    $("cancel").classList.toggle("hidden", !on);
+    $("progress").classList.toggle("hidden", !on && $("bar").style.width === "");
+  }
+  const lastPart = (path) => path.split(/[\\/]/).filter(Boolean).pop();
+
+  window.addEventListener("pywebviewready", () => {
+    setStatus("Pronto. Escolha uma ação.");
+    $("analyze").disabled = false;
+    $("audit").disabled = false;
+  });
+
+  $("analyze").addEventListener("click", async () => {
+    const folder = await api().pick_folder();
+    if (!folder) { setStatus("Seleção da pasta cancelada."); return; }
+    const base = await api().pick_extraction_file();
+    if (!base) { setStatus("Seleção do BaseExtracao cancelada."); return; }
+    $("detail").textContent = `Pasta: ${lastPart(folder)} · Arquivo: ${lastPart(base)}`;
+    if (!(await api().start_proof())) { setStatus("Já há uma tarefa em andamento.", true); return; }
+    setStatus("Processando (tarefa de prova)…");
+    $("bar").style.width = "0%";
+    busy(true);
+    poll = setInterval(refresh, 200);
+  });
+
+  $("audit").addEventListener("click", () => setStatus("Auditar entra na T8.6."));
+  $("cancel").addEventListener("click", () => api().cancel_task());
+
+  async function refresh() {
+    const s = await api().task_state();
+    const pct = s.total ? Math.round(100 * s.done / s.total) : 0;
+    $("bar").style.width = pct + "%";
+    if (s.running) { setStatus(`${s.message} (${pct}%)`); return; }
+    clearInterval(poll);
+    busy(false);
+    if (s.error) setStatus(s.error, true);
+    else if (s.cancelled) setStatus("Tarefa cancelada. Nada foi alterado.");
+    else setStatus("Tarefa de prova concluída.");
+  }
+
+  // Prova de teclado: as regras das interpretações 2 e 6 (ET8)
+  $("field").addEventListener("input", (e) => {
+    e.target.value = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  });
+  document.addEventListener("keydown", (e) => {
+    const typing = document.activeElement === $("field");
+    $("caps").textContent = "Caps Lock: " + (e.getModifierState("CapsLock") ? "ligado" : "desligado");
+    if (e.key === "CapsLock") {
+      frames = !frames;
+      $("frames").textContent = "Molduras: " + (frames ? "ligadas" : "desligadas");
+    } else if (e.code === "Space") {
+      e.preventDefault();  // nenhum campo aceita espaço
+      enhance = (enhance + 1) % ENHANCE.length;
+      $("enhance").textContent = "Realce: " + ENHANCE[enhance];
+    } else if (e.key === "Escape") {
+      if (typing) $("field").blur();
+    } else if (!typing && (e.key === "r" || e.key === "R")) {
+      enhance = 0;
+      $("enhance").textContent = "Realce: Original";
+    }
+    const line = `${e.key} (${e.code}) · caixa ativa: ${typing ? "sim" : "não"}`;
+    $("log").textContent = line + "\n" + $("log").textContent.split("\n").slice(0, 7).join("\n");
+  });
+</script>
+</body>
+</html>

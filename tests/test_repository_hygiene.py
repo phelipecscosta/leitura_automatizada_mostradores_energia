@@ -29,6 +29,9 @@ GITIGNORE_CASES = [
     (".env.example", False),                      # modelo de configuração
     ("src/meter_reader/models/rede.py", False),   # código em subpacote "models"
     ("lab-02/lab02.ipynb", False),                # entrega obrigatória da rubrica
+    ("src/meter_reader/ui/index.html", False),    # exceção aprovada (D5)
+    ("src/meter_reader/ui/outra.html", True),     # a exceção vale só para o nome exato
+    ("src/meter_reader/index.html", True),        # e só para o caminho exato
 ]
 
 # Extensões que nunca podem estar versionadas, nem com "git add -f"
@@ -41,6 +44,12 @@ FORBIDDEN_SUFFIXES = {
     ".npy", ".npz", ".pkl", ".pickle", ".joblib",
     ".key", ".pem", ".pfx",
 }
+
+# Exceções aprovadas, com o caminho exato (instruções 6.2); as mesmas do .gitignore
+ALLOWED_EXCEPTIONS = {
+    PurePosixPath("src/meter_reader/ui/index.html"),  # página da interface (D5)
+}
+
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -59,6 +68,8 @@ def _tracked_files() -> list[PurePosixPath]:
 
 def _is_forbidden(path: PurePosixPath) -> bool:
     """Indica se um arquivo não pode estar no repositório."""
+    if path in ALLOWED_EXCEPTIONS:
+        return False
     if path.suffix.lower() in FORBIDDEN_SUFFIXES:
         return True
     # .env e variações com segredos; só o modelo .env.example é permitido

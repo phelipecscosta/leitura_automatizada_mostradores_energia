@@ -112,3 +112,10 @@ dist/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+
+# ---------------------------------------------------------------------
+# 7. Exceções aprovadas, uma a uma (instruções 6.2)
+# ---------------------------------------------------------------------
+# Página da interface, sem dados do cliente (D5, ET8)
+!/src/meter_reader/ui/index.html

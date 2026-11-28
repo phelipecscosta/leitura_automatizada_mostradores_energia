@@ -26,6 +26,7 @@ dependencies = [
     "pillow>=12.0",
     "openpyxl>=3.1,<4",   # planilha de controle (spec 2.5, item 1); licença MIT
     "python-dotenv>=1.0",
+    "pywebview>=6.2,<7",  # janela nativa com WebView2 (E12); licença BSD-3
 ]
 
 [project.optional-dependencies]
@@ -49,8 +50,15 @@ training = [
 # Comando de linha do esqueleto (ET4d); a interface substitui o uso diário na ET8
 meter-reader = "meter_reader.cli:main"
 
+[project.gui-scripts]
+# Atalho do utilizador: abre a janela sem console (ET8)
+meter-reader-app = "meter_reader.ui.app:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]  # layout src/: só o que está em src/ entra no pacote
+
+[tool.setuptools.package-data]
+"meter_reader.ui" = ["index.html"]  # a página da interface vai no pacote instalado
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
