@@ -167,8 +167,8 @@ def test_commit_approves_moves_and_logs(processed) -> None:
                1: review.Entry("20", "A2", False, False)}   # só olhada: não grava
     review.save_entry(items[0], entries[0])
     totals = review.commit(items, entries, now=datetime(2026, 11, 28, 14), user="analista")
-    assert totals == {"approved": 1, "rejected": 0, "not_consumption": 0, "confirmed": 0,
-                      "corrected": 0, "missing": 0}
+    assert totals == {"approved": 1, "rejected": 0, "not_consumption": 0, "illegible": 0,
+                      "confirmed": 0, "corrected": 0, "missing": 0}
     assert (lot / "Aprovadas" / "medidor1.jpg").exists()
     assert (lot / "Verificar" / "medidor2.JPG").exists()
     rows = {r.photo_name: r for r in read_control(lot / "Controle_20052026.xlsx")[0]}
@@ -222,8 +222,8 @@ def test_api_save_entry_checks_fields_before_confirming(processed) -> None:
     assert api.review_save_entry(0, "10", "a1", False, True)["ok"] is True
     assert api.review_open()["draft"] == 1
     assert api.review_commit() == {"status": "ok", "approved": 1, "rejected": 0,
-                                   "not_consumption": 0, "confirmed": 0, "corrected": 0,
-                                   "missing": 0}
+                                   "not_consumption": 0, "illegible": 0, "confirmed": 0,
+                                   "corrected": 0, "missing": 0}
 
 
 def test_locked_history_changes_nothing(processed, monkeypatch) -> None:
@@ -286,3 +286,23 @@ def test_opening_the_queue_finishes_an_interrupted_move(processed) -> None:
     assert (lot / "Aprovadas" / "medidor1.jpg").exists()
     assert warnings == ["Lote 20052026: 1 foto(s) conferida(s) numa gravação interrompida "
                         "foram movidas para a pasta do seu status."]
+
+
+def test_illegible_consumption_goes_to_low_quality_keeping_the_number(processed) -> None:
+    lot = processed / "20052026"
+    items, _ = review.pending_queue(processed)
+    entry = review.Entry("", "A1", False, True, illegible_consumption=True)
+    assert entry.problems() == []
+    totals = review.commit(items, {0: entry})
+    assert (totals["illegible"], totals["rejected"]) == (1, 1)
+    row = {r.photo_name: r for r in read_control(lot / "Controle_20052026.xlsx")[0]}["medidor1.jpg"]
+    assert (row.status, row.reason, row.review, row.reading, row.meter_number) == (
+        Status.REJECTED_LOW_QUALITY, Reason.ILLEGIBLE_MANUAL, Review.ILLEGIBLE, None, "A1")
+    assert (lot / "Rejeitadas" / "Baixa qualidade" / "medidor1.jpg").exists()
+
+
+def test_illegible_flags_survive_the_draft(processed) -> None:
+    items, _ = review.pending_queue(processed)
+    entry = review.Entry("12", "", False, False, illegible_serial=True)
+    review.save_entry(items[0], entry)
+    assert review.load_entries(items)[0] == entry

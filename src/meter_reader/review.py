@@ -370,14 +370,21 @@ class Entry:
     consumption: str        # só dígitos, como digitado
     serial: str             # letras e dígitos, em maiúsculas
     not_consumption: bool   # botão "Função da imagem não é consumo" (D8′)
-    confirmed: bool         # passou por "Próxima"
+    confirmed: bool         # passou por "Validar"
+    illegible_consumption: bool = False  # botão "Indefinido" do consumo (I-b, T8.8)
+    illegible_serial: bool = False       # botão "Indefinido" do número (I-b, T8.8)
+
+    @property
+    def illegible(self) -> bool:
+        return self.illegible_consumption or self.illegible_serial
 
     def problems(self) -> list[str]:
         """O que impede a confirmação (a janela bloqueia o "Próxima")."""
         found = []
-        if not self.not_consumption and not self.consumption.isdigit():
+        if not (self.not_consumption or self.illegible_consumption) \
+                and not self.consumption.isdigit():
             found.append("Preencha o consumo só com números.")
-        if not (self.serial.isalnum() and self.serial.isascii()):
+        if not self.illegible_serial and not (self.serial.isalnum() and self.serial.isascii()):
             found.append("Preencha o número do medidor só com letras e números.")
         return found
 
@@ -417,7 +424,9 @@ def save_entry(item: ReviewItem, entry: Entry) -> None:
     photos = _read_draft(path)
     photos[item.path.name] = {"consumo": entry.consumption, "numero": entry.serial,
                               "nao_consumo": entry.not_consumption,
-                              "conferida": entry.confirmed}
+                              "conferida": entry.confirmed,
+                              "consumo_indefinido": entry.illegible_consumption,
+                              "numero_indefinido": entry.illegible_serial}
     _write_json(path, {"formato": DRAFT_FORMAT, "fotos": photos})
 
 
@@ -431,7 +440,9 @@ def load_entries(items: list[ReviewItem]) -> dict[int, Entry]:
         data = photos.get(item.path.name)
         if data:
             entries[i] = Entry(str(data["consumo"]), str(data["numero"]),
-                               bool(data["nao_consumo"]), bool(data["conferida"]))
+                               bool(data["nao_consumo"]), bool(data["conferida"]),
+                               bool(data.get("consumo_indefinido", False)),
+                               bool(data.get("numero_indefinido", False)))
     return entries
 
 
@@ -467,9 +478,21 @@ def apply_entry(item: ReviewItem, entry: Entry) -> ControlRow:
     row = item.row
     if entry.not_consumption:
         return _not_consumption_row(item, entry, Review.NOT_CONSUMPTION)
+    if entry.illegible:
+        return _illegible_row(item, entry, Review.ILLEGIBLE)
     return replace(row, meter_number=entry.serial, function=_function_for(item),
                    reading=int(entry.consumption), status=Status.APPROVED, reason=None,
                    review=Review.VERIFIED)
+
+
+def _illegible_row(item: ReviewItem, entry: Entry, review: Review) -> ControlRow:
+    """I-b (T8.8): campo ilegível para uma pessoa. A foto vai para Baixa qualidade; o
+    campo indefinido fica NAN e o legível é mantido."""
+    reading = None if entry.illegible_consumption else int(entry.consumption)
+    return replace(item.row, meter_number=None if entry.illegible_serial else entry.serial,
+                   function=None if reading is None else _function_for(item), reading=reading,
+                   status=Status.REJECTED_LOW_QUALITY, reason=Reason.ILLEGIBLE_MANUAL,
+                   review=review)
 
 
 def _not_consumption_row(item: ReviewItem, entry: Entry, review: Review) -> ControlRow:
@@ -487,6 +510,8 @@ def apply_audit(item: ReviewItem, entry: Entry) -> ControlRow:
     row = item.row
     if entry.not_consumption:
         return _not_consumption_row(item, entry, Review.AUDIT_NOT_CONSUMPTION)
+    if entry.illegible:
+        return _illegible_row(item, entry, Review.AUDIT_ILLEGIBLE)
     reading, serial = int(entry.consumption), entry.serial
     corrected = reading != row.reading or serial != (row.meter_number or "")
     return replace(row, meter_number=serial, reading=reading,
@@ -536,8 +561,8 @@ def commit(items: list[ReviewItem], entries: dict[int, Entry],
     for i, entry in entries.items():
         if entry.confirmed and not entry.problems():
             by_lot.setdefault(items[i].path.parent.parent, []).append((items[i], entry))
-    totals = {"approved": 0, "rejected": 0, "not_consumption": 0, "confirmed": 0,
-              "corrected": 0, "missing": 0}
+    totals = {"approved": 0, "rejected": 0, "not_consumption": 0, "illegible": 0,
+              "confirmed": 0, "corrected": 0, "missing": 0}
     for lot_dir, done in by_lot.items():
         batch_date = _lot_date(lot_dir.name)
         control = lot_dir / control_file_name(batch_date)
@@ -587,6 +612,7 @@ def commit(items: list[ReviewItem], entries: dict[int, Entry],
                 totals["missing"] += 1
         for _, _, after in changes.values():
             totals["not_consumption"] += after.status is Status.REJECTED_NOT_CONSUMPTION
+            totals["illegible"] += after.reason is Reason.ILLEGIBLE_MANUAL
             totals["confirmed"] += after.review is Review.AUDIT_CONFIRMED
             totals["corrected"] += after.review is Review.AUDIT_CORRECTED
         for audit in {item.audit for item, _ in done}:

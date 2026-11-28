@@ -341,3 +341,20 @@ def test_plan_descriptions() -> None:
 def test_config_dir_override(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv(service.CONFIG_DIR_VAR, str(tmp_path))
     assert service.config_dir() == tmp_path
+
+
+def test_only_the_reader_goes_to_the_gpu(monkeypatch, tmp_path) -> None:
+    # G-a (T8.7d): com o detector na GPU, as caixas mudavam e 6,9% das decisões também
+    seen = {}
+
+    def fake(name):
+        def load(path, sha, device="cpu"):
+            seen[name] = device
+            return object()
+        return load
+
+    monkeypatch.setattr("meter_reader.triage.load_triage", fake("triagem"))
+    monkeypatch.setattr("meter_reader.detector.load_detector", fake("detector"))
+    monkeypatch.setattr("meter_reader.reader_model.load_reader", fake("leitor"))
+    service.load_product_stages("cuda", tmp_path, tmp_path, tmp_path)
+    assert seen == {"triagem": "cpu", "detector": "cpu", "leitor": "cuda"}

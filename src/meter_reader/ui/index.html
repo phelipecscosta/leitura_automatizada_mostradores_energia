@@ -192,6 +192,16 @@
   .field input:focus { outline: none; border-color: var(--color-primary); }
   .field input:disabled { background: var(--color-background-soft); }
   .field .tag { position: absolute; right: 0; }  /* o selo não tira o valor do centro */
+  /* Campo editável: selo à esquerda, valor no centro (sob o recorte) e "Indefinido" à
+     direita (I-b, T8.8); as duas laterais têm a mesma largura */
+  .field.value { display: grid; grid-template-columns: minmax(0, 1fr) 250px minmax(0, 1fr);
+                 gap: var(--space-2); }
+  .field.value input { width: 100%; }
+  .field.value .side { display: flex; align-items: center; justify-content: flex-start; }
+  .field.value .tag { position: static; justify-self: end; }
+  .undef { padding: 6px 14px; font-size: 14px; background: transparent;
+           color: var(--color-primary-dark); border: 1.5px solid var(--color-accent); }
+  .undef.on { background: var(--color-background-warm); }
   .annotated { font-size: 22px; line-height: 30px; letter-spacing: 1px; text-align: center;
                font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
   .tag { font-size: 12px; font-style: italic; font-weight: 600; white-space: nowrap; }
@@ -334,16 +344,18 @@
       <div class="field"><span id="p-function"></span>
         <button id="p-not-consumption" class="secondary small" tabindex="-1">Função da imagem não é consumo</button></div>
       <div class="field-label">Consumo detectado</div>
-      <div class="field"><input id="p-consumption" inputmode="numeric" autocomplete="off">
-        <span id="p-consumption-tag" class="tag"></span></div>
+      <div class="field value"><span id="p-consumption-tag" class="tag"></span><input id="p-consumption" inputmode="numeric" autocomplete="off">
+        <div class="side"><button id="p-undef-c" class="undef" tabindex="-1"
+          title="Consumo ilegível na foto: a foto vai para Rejeitadas\Baixa qualidade">Indefinido</button></div></div>
       <div class="field-label">Consumo anotado</div>
       <div id="p-consumption-annotated" class="annotated"></div>
     </div>
     <div class="block">
       <div id="p-crop-s" class="viewer crop"></div>
       <div class="field-label">Número detectado</div>
-      <div class="field"><input id="p-serial" autocomplete="off">
-        <span id="p-serial-tag" class="tag"></span></div>
+      <div class="field value"><span id="p-serial-tag" class="tag"></span><input id="p-serial" autocomplete="off">
+        <div class="side"><button id="p-undef-s" class="undef" tabindex="-1"
+          title="Número ilegível na foto: a foto vai para Rejeitadas\Baixa qualidade">Indefinido</button></div></div>
       <div class="field-label">Número anotado</div>
       <div id="p-serial-annotated" class="annotated"></div>
     </div>
@@ -654,7 +666,8 @@
         this.stage = this.el.firstChild;
       }
       const img = this.stage.querySelector("img");
-      if (fresh) img.onload = () => { this.w = img.naturalWidth; this.h = img.naturalHeight; this.reset(); };
+      // Só uma imagem nova recalcula o enquadramento; trocar o realce mantém o zoom
+      img.onload = fresh ? () => { this.w = img.naturalWidth; this.h = img.naturalHeight; this.reset(); } : null;
       img.src = src;
       this.stage.querySelectorAll(".frame").forEach((f) => f.remove());
       for (const f of frames) {
@@ -783,20 +796,22 @@
     cropC.show(view.crop_consumption, [], keepView);
     cropS.show(view.crop_serial, [], keepView);
     if (keepView) return;
-    const e = edits[index] || { consumption: view.consumption, serial: view.serial,
-                                notConsumption: false, confirmed: false };
+    const e = { notConsumption: false, illegibleConsumption: false, illegibleSerial: false,
+                ...(edits[index] || { consumption: view.consumption, serial: view.serial,
+                                      confirmed: false }) };
     edits[index] = e;
+    flags = { notConsumption: e.notConsumption, illegibleConsumption: e.illegibleConsumption,
+              illegibleSerial: e.illegibleSerial };
     $("p-function").textContent = view.digital ? (view.function || "não lida") : "não se aplica";
     $("p-not-consumption").classList.toggle("hidden", !view.digital);
     $("p-consumption").value = groupReading(rawOf(e.consumption, true));
     $("p-serial").value = groupMeter(rawOf(e.serial, false));
     $("p-consumption-annotated").textContent = groupReading(view.consumption_annotated);
     $("p-serial-annotated").textContent = groupMeter(view.serial_annotated);
-    showTags();
-    applyNotConsumption(e.notConsumption);
+    applyFlags();
     // A caixa a revisar já começa ativa; com as duas, a do consumo (pedido do autor)
-    if (!view.consumption_ok && !e.notConsumption) $("p-consumption").focus();
-    else if (!view.serial_ok) $("p-serial").focus();
+    if (!view.consumption_ok && !$("p-consumption").disabled) $("p-consumption").focus();
+    else if (!view.serial_ok && !$("p-serial").disabled) $("p-serial").focus();
     else $("p-next").focus();
   }
 
@@ -835,21 +850,42 @@
     const e = edits[index] || {};
     const differs = (value, detected, digitsOnly) =>
       value !== undefined && value !== rawOf(String(detected || ""), digitsOnly);
-    setTag("p-consumption-tag", view.consumption_ok && !e.notConsumption,
-           !!e.notConsumption || differs(e.consumption, view.consumption, true));
-    setTag("p-serial-tag", view.serial_ok, differs(e.serial, view.serial, false));
+    const offC = !!(e.notConsumption || e.illegibleConsumption);
+    setTag("p-consumption-tag", view.consumption_ok && !offC,
+           offC || differs(e.consumption, view.consumption, true));
+    setTag("p-serial-tag", view.serial_ok && !e.illegibleSerial,
+           !!e.illegibleSerial || differs(e.serial, view.serial, false));
   }
-  function applyNotConsumption(on) {
-    $("p-consumption").disabled = on;
-    $("p-not-consumption").textContent = on ? "Desfazer: a função é consumo" : "Função da imagem não é consumo";
-    if (on) $("p-consumption").value = "";
+  // "Função não é consumo" e "Indefinido" (I-b, T8.8): o campo fica vazio e bloqueado
+  let flags = { notConsumption: false, illegibleConsumption: false, illegibleSerial: false };
+  function applyFlags() {
+    const offC = flags.notConsumption || flags.illegibleConsumption;
+    $("p-consumption").disabled = offC;
+    $("p-serial").disabled = flags.illegibleSerial;
+    if (offC) $("p-consumption").value = "";
+    if (flags.illegibleSerial) $("p-serial").value = "";
+    $("p-not-consumption").textContent = flags.notConsumption ? "Desfazer: a função é consumo" : "Função da imagem não é consumo";
+    $("p-not-consumption").disabled = flags.illegibleConsumption;
+    for (const [id, on, blocked] of [["p-undef-c", flags.illegibleConsumption, flags.notConsumption],
+                                     ["p-undef-s", flags.illegibleSerial, false]]) {
+      $(id).textContent = on ? "Desfazer" : "Indefinido";
+      $(id).classList.toggle("on", on);
+      $(id).disabled = blocked;
+    }
     if (view) showTags();
+  }
+  function toggleFlag(name, input, value, group) {
+    flags[name] = !flags[name];
+    applyFlags();
+    if (!flags[name] && !$(input).disabled) $(input).value = group(value);  // desfazer: volta o valor
+    saveEdits();
+    showTags();
   }
   function currentEntry() {
     const before = edits[index] || {};
     return { consumption: rawOf($("p-consumption").value, true),
-             serial: rawOf($("p-serial").value, false),
-             notConsumption: $("p-consumption").disabled, confirmed: !!before.confirmed };
+             serial: rawOf($("p-serial").value, false), ...flags,
+             confirmed: !!before.confirmed };
   }
   function saveEdits() {
     if (!view) return;
@@ -859,23 +895,25 @@
     // Grava no rascunho; com confirmed, a Api confere os campos antes (Validar)
     const e = currentEntry();
     const r = await api().review_save_entry(index, e.consumption, e.serial, e.notConsumption,
-                                            confirmed || e.confirmed);
+                                            confirmed || e.confirmed, e.illegibleConsumption,
+                                            e.illegibleSerial);
     if (r.ok) edits[index] = { ...e, confirmed: confirmed || e.confirmed };
     return r;
   }
 
-  $("p-not-consumption").addEventListener("click", () => {
-    const on = !$("p-consumption").disabled;
-    applyNotConsumption(on);
-    if (!on) $("p-consumption").value = groupReading(rawOf(view.consumption, true));
-    saveEdits();
-  });
+  $("p-not-consumption").addEventListener("click", () =>
+    toggleFlag("notConsumption", "p-consumption", rawOf(view.consumption, true), groupReading));
+  $("p-undef-c").addEventListener("click", () =>
+    toggleFlag("illegibleConsumption", "p-consumption", rawOf(view.consumption, true), groupReading));
+  $("p-undef-s").addEventListener("click", () =>
+    toggleFlag("illegibleSerial", "p-serial", rawOf(view.serial, false), groupMeter));
 
   async function go(delta) {
     await persist(false);  // ao voltar ou avançar, o que já foi feito fica no rascunho
     const next = index + delta;
     if (next < 0 || next >= queue.count) return;
     index = next;
+    mode = 0;  // outra foto: realce volta ao original (pedido do autor, T8.8)
     await loadItem();
   }
   $("p-back").addEventListener("click", () => go(-1));
@@ -895,7 +933,7 @@
       if (choice === "save") await savePanel();
       return;
     }
-    if (index + 1 < queue.count) { index += 1; await loadItem(); }
+    if (index + 1 < queue.count) { index += 1; mode = 0; await loadItem(); }
   });
 
   function setFrames(on) {
@@ -940,10 +978,16 @@
     await persist(false);
     const n = confirmedCount();
     if (!n) { await notice("Salvar e encerrar", "Nenhuma foto foi validada. Clique em Validar em cada foto conferida."); return; }
+    const illegible = Object.values(edits).filter((e) => e.confirmed
+      && (e.illegibleConsumption || e.illegibleSerial)).length;
+    const illegibleNote = illegible
+      ? ` ${illegible} foto(s) com campo Indefinido vão para Rejeitadas\\Baixa qualidade, com o motivo "Ilegível na conferência manual": o campo indefinido fica NAN e o outro é mantido.`
+      : "";
     const sure = await dialog({ title: "Salvar e encerrar",
-      text: auditing
+      text: (auditing
         ? `As auditorias de ${n} foto(s) serão gravadas de forma permanente na planilha de controle. As fotos continuam em Aprovadas, exceto as marcadas como função que não é consumo, que vão para Rejeitadas\\Função incorreta. Deseja confirmar?`
-        : `As conferências de ${n} foto(s) serão gravadas de forma permanente na planilha de controle. As fotos aprovadas vão para Aprovadas, e as marcadas como função que não é consumo, para Rejeitadas\\Função incorreta. Deseja confirmar?`,
+        : `As conferências de ${n} foto(s) serão gravadas de forma permanente na planilha de controle. As fotos aprovadas vão para Aprovadas, e as marcadas como função que não é consumo, para Rejeitadas\\Função incorreta. Deseja confirmar?`)
+        .replace(" Deseja confirmar?", illegibleNote + " Deseja confirmar?"),
       buttons: [{ label: "Sim", value: true }, { label: "Não", value: false }] });
     if (!sure) return;
     const result = await commitWithWait();
@@ -953,13 +997,15 @@
     if (auditing) {
       await notice("Gravação concluída",
         `${result.confirmed} foto(s) confirmada(s); ${result.corrected} corrigida(s)` +
-        (result.rejected ? `; ${result.rejected} movida(s) para Rejeitadas\\Função incorreta (função que não é consumo)` : "") +
+        (result.not_consumption ? `; ${result.not_consumption} movida(s) para Rejeitadas\\Função incorreta (função que não é consumo)` : "") +
+        (result.illegible ? `; ${result.illegible} movida(s) para Rejeitadas\\Baixa qualidade (campo Indefinido)` : "") +
         (result.missing ? `; ${result.missing} não estava(m) mais em Aprovadas` : "") + ".");
       return;
     }
     await notice("Gravação concluída",
       `${result.approved} foto(s) aprovada(s) e movida(s) para Aprovadas` +
       (result.not_consumption ? `; ${result.not_consumption} movida(s) para Rejeitadas\\Função incorreta (função que não é consumo)` : "") +
+      (result.illegible ? `; ${result.illegible} movida(s) para Rejeitadas\\Baixa qualidade (campo Indefinido)` : "") +
       (result.missing ? `; ${result.missing} não estava(m) mais em Verificar` : "") + ".");
   }
 
@@ -1009,6 +1055,7 @@
         + "passam a mostrar \"Revisado\". ")
       + "Molduras: amarela, visor de ciclométrico; azul, visor digital; verde, número de série.",
     list: ["Enter ou Tab: próximo campo; no último, Validar",
+           "Indefinido (laranja): o campo é ilegível na foto; ela vai para Rejeitadas\\Baixa qualidade",
            "Seta direita: avançar sem conferir; seta esquerda ou Backspace: voltar",
            "Espaço: muda o realce (Original, Autocontraste, CLAHE, Negativo)",
            "R: reset do zoom, do pan e do realce",
@@ -1031,7 +1078,8 @@
     }
     if (e.key === "Enter" && typing) {
       e.preventDefault();
-      if (el.id === "p-consumption") $("p-serial").focus(); else $("p-next").focus();
+      if (el.id === "p-consumption" && !$("p-serial").disabled) $("p-serial").focus();
+      else $("p-next").focus();
       return;
     }
     if (e.key === "Escape") { if (typing) el.blur(); else await closePanel(); return; }

@@ -574,16 +574,23 @@ def describe_plan(plan: RunPlan) -> str:
             f"{plan.threads} thread(s) por foto")
 
 
+# Triagem e detector: sempre na CPU, em qualquer perfil (G-a, T8.7d)
+CPU_ONLY_DEVICE = "cpu"
+
+
 def load_product_stages(device: str, triage_path: Path, detector_path: Path,
                         reader_path: Path) -> Stages:
-    """Estágios do produto, conferidos pelo SHA-256, no dispositivo indicado."""
+    """Estágios do produto, conferidos pelo SHA-256. Só o leitor vai para o dispositivo
+    indicado: a triagem e o detector rodam sempre na CPU (G-a, T8.7d). Com o detector na
+    GPU, 25% das caixas se deslocavam e 6,9% das decisões do 22/05 mudavam; com a mesma
+    caixa, o leitor na GPU decide igual à CPU (E111)."""
     from meter_reader.detector import PRODUCT_DETECTOR_SHA256, load_detector
     from meter_reader.reader_model import PRODUCT_READER_SHA256, load_reader
     from meter_reader.reading import ArtifactReader
     from meter_reader.triage import PRODUCT_TRIAGE_SHA256, load_triage
 
-    return Stages(load_triage(triage_path, PRODUCT_TRIAGE_SHA256, device),
-                  load_detector(detector_path, PRODUCT_DETECTOR_SHA256, device),
+    return Stages(load_triage(triage_path, PRODUCT_TRIAGE_SHA256, CPU_ONLY_DEVICE),
+                  load_detector(detector_path, PRODUCT_DETECTOR_SHA256, CPU_ONLY_DEVICE),
                   ArtifactReader(load_reader(reader_path, PRODUCT_READER_SHA256, device),
                                  f"L2-12 {PRODUCT_READER_SHA256[:12]}"))
 

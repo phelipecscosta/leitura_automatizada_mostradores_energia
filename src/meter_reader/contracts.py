@@ -59,8 +59,9 @@ class Reason(StrEnum):
     WRONG_FUNCTION = "Função incorreta"
     HIGH_CRITICALITY = "Cliente de alta criticidade"
     OUT_OF_PARAMETERS = "Leitura fora dos Parâmetros"
-    # Fora do pipeline: só o painel grava (F-b, T8.6)
+    # Fora do pipeline: só o painel grava (F-b, T8.6; I-b, T8.8)
     WRONG_FUNCTION_DISPLAY = "Função incorreta no visor"
+    ILLEGIBLE_MANUAL = "Ilegível na conferência manual"
 
 
 class MeterType(StrEnum):
@@ -96,6 +97,8 @@ class Review(StrEnum):
     AUDIT_CONFIRMED = "Auditada - confirmada"
     AUDIT_CORRECTED = "Auditada - corrigida"
     AUDIT_NOT_CONSUMPTION = "Auditada - função não é consumo"
+    ILLEGIBLE = "Verificada - ilegível"
+    AUDIT_ILLEGIBLE = "Auditada - ilegível"
 
 
 # Classes de saída da triagem, na ordem do contrato (spec v11, 2.5, item 5; E49).
@@ -265,7 +268,8 @@ STATUS_REASONS: dict[Status, frozenset[Reason]] = {
         Reason.HIGH_CRITICALITY, Reason.OUT_OF_PARAMETERS,
     }),
     Status.REJECTED_OTHER: frozenset({Reason.NOT_A_METER}),
-    Status.REJECTED_LOW_QUALITY: frozenset({Reason.INDETERMINATE_TYPE, Reason.EXTRACTION_FAILURE}),
+    Status.REJECTED_LOW_QUALITY: frozenset({Reason.INDETERMINATE_TYPE, Reason.EXTRACTION_FAILURE,
+                                            Reason.ILLEGIBLE_MANUAL}),
     Status.REJECTED_MULTIPLE: frozenset({Reason.MULTIPLE_METERS}),
     Status.REJECTED_CORRUPTED: frozenset({Reason.CORRUPTED}),
     Status.REJECTED_NOT_LISTED: frozenset({Reason.NOT_IN_EXTRACTION}),
@@ -294,6 +298,7 @@ _TYPELESS_STATUSES = frozenset({Status.REJECTED_OTHER, Status.REJECTED_MULTIPLE,
                                 Status.REJECTED_CORRUPTED, Status.REJECTED_NOT_LISTED})
 _APPROVED_REVIEWS = frozenset({Review.VERIFIED, Review.AUDIT_CONFIRMED, Review.AUDIT_CORRECTED})
 NOT_CONSUMPTION_REVIEWS = frozenset({Review.NOT_CONSUMPTION, Review.AUDIT_NOT_CONSUMPTION})
+ILLEGIBLE_REVIEWS = frozenset({Review.ILLEGIBLE, Review.AUDIT_ILLEGIBLE})
 
 # Status em que todos os campos extraídos ficam NAN (spec 2.5, itens 2.3,
 # 2.4, 6, 7, 9, 10.2 e 11.1)
@@ -343,7 +348,10 @@ class ControlRow:
                                          or self.reading < 0):
             raise ValueError("A leitura precisa ser um inteiro não negativo.")
         extracted = (self.meter_number, self.function, self.reading)
-        if self.status in _EMPTY_FIELD_STATUSES and any(v is not None for v in extracted):
+        # I-b (T8.8): na foto ilegível para uma pessoa, o campo legível é mantido
+        human_illegible = self.reason is Reason.ILLEGIBLE_MANUAL
+        if self.status in _EMPTY_FIELD_STATUSES and not human_illegible \
+                and any(v is not None for v in extracted):
             raise ValueError("Neste status, os campos extraídos ficam vazios.")
         if self.status is Status.APPROVED:
             if self.meter_number is None or self.reading is None:
@@ -359,6 +367,11 @@ class ControlRow:
         if human_rejection != (self.review in NOT_CONSUMPTION_REVIEWS):
             raise ValueError("\"Função não é consumo\" é uma decisão do painel e anda junto "
                              "com o status \"Rejeitada - Função não é consumo\".")
+        if human_illegible != (self.review in ILLEGIBLE_REVIEWS):
+            raise ValueError("\"Ilegível\" é uma decisão do painel e anda junto com o "
+                             "motivo \"Ilegível na conferência manual\".")
+        if human_illegible and self.reading is not None and self.meter_number is not None:
+            raise ValueError("Uma foto ilegível tem ao menos um campo indefinido.")
         if human_rejection and (self.reading is not None
                                 or self.meter_type is not MeterType.DIGITAL
                                 or self.function == FUNCTION_OK):

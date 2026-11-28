@@ -37,6 +37,7 @@ SPEC_REASONS_IN_PIPELINE_ORDER = [
     "Cliente de alta criticidade",
     "Leitura fora dos Parâmetros",
     "Função incorreta no visor",
+    "Ilegível na conferência manual",
 ]
 
 
@@ -313,7 +314,8 @@ def test_meter_type_texts_match_spec() -> None:
 def test_review_texts() -> None:
     assert [r.value for r in Review] == [
         "Verificada manualmente", "Verificada - função não é consumo",
-        "Auditada - confirmada", "Auditada - corrigida", "Auditada - função não é consumo"]
+        "Auditada - confirmada", "Auditada - corrigida", "Auditada - função não é consumo",
+        "Verificada - ilegível", "Auditada - ilegível"]
 
 
 @pytest.mark.parametrize("rejection", [Rejection(Status.REJECTED_OTHER, Reason.NOT_A_METER),
@@ -357,3 +359,19 @@ def test_not_consumption_review_rules(review) -> None:
         kwargs.update(bad)
         with pytest.raises(ValueError, match="consumo"):
             ControlRow(**kwargs)
+
+
+def test_illegible_rows_keep_the_legible_field() -> None:
+    # I-b (T8.8): Baixa qualidade por decisão humana; o campo legível fica
+    row = ControlRow("a.jpg", "A1", None, None, Status.REJECTED_LOW_QUALITY,
+                     Reason.ILLEGIBLE_MANUAL, MeterType.DIGITAL, Review.ILLEGIBLE)
+    assert row.destination == ("Rejeitadas", "Baixa qualidade")
+    with pytest.raises(ValueError, match="indefinido"):
+        ControlRow("a.jpg", "A1", "03", 10, Status.REJECTED_LOW_QUALITY,
+                   Reason.ILLEGIBLE_MANUAL, MeterType.DIGITAL, Review.ILLEGIBLE)
+    with pytest.raises(ValueError, match="Ilegível"):
+        ControlRow("a.jpg", None, None, None, Status.REJECTED_LOW_QUALITY,
+                   Reason.ILLEGIBLE_MANUAL, MeterType.DIGITAL, None)
+    with pytest.raises(ValueError, match="vazios"):  # a falha automática continua toda NAN
+        ControlRow("a.jpg", "A1", None, None, Status.REJECTED_LOW_QUALITY,
+                   Reason.EXTRACTION_FAILURE, MeterType.DIGITAL)

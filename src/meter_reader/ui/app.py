@@ -15,6 +15,7 @@ Com motor falso e lote sintético, sem fotos do cliente: python scripts/dev_ui.p
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import base64
 import json
 import os
@@ -386,7 +387,9 @@ class Api:
         """Conferências do rascunho, pela posição na fila (para continuar de onde parou)."""
         entries = review.load_entries(self._queue)
         return {str(i): {"consumption": e.consumption, "serial": e.serial,
-                         "notConsumption": e.not_consumption, "confirmed": e.confirmed}
+                         "notConsumption": e.not_consumption, "confirmed": e.confirmed,
+                         "illegibleConsumption": e.illegible_consumption,
+                         "illegibleSerial": e.illegible_serial}
                 for i, e in entries.items()}
 
     def review_discard(self) -> None:
@@ -394,15 +397,17 @@ class Api:
         review.discard_drafts(self._queue)
 
     def review_save_entry(self, index: int, consumption: str, serial: str,
-                          not_consumption: bool, confirmed: bool) -> dict:
-        """Grava a foto no rascunho. Com `confirmed`, confere antes os campos (Próxima)."""
+                          not_consumption: bool, confirmed: bool,
+                          illegible_consumption: bool = False,
+                          illegible_serial: bool = False) -> dict:
+        """Grava a foto no rascunho. Com `confirmed`, confere antes os campos (Validar)."""
         if not 0 <= index < len(self._queue):
             return {"ok": False, "problems": ["Foto fora da fila."]}
-        entry = review.Entry(consumption, serial.upper(), bool(not_consumption), False)
+        entry = review.Entry(consumption, serial.upper(), bool(not_consumption), False,
+                             bool(illegible_consumption), bool(illegible_serial))
         problems = entry.problems() if confirmed else []
         if not problems:
-            entry = review.Entry(entry.consumption, entry.serial, entry.not_consumption,
-                                 bool(confirmed))
+            entry = replace(entry, confirmed=bool(confirmed))
         review.save_entry(self._queue[index], entry)
         return {"ok": not problems, "problems": problems}
 

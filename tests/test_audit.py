@@ -170,3 +170,14 @@ def test_api_audit_flow(approved, tmp_path) -> None:
     assert result["status"] == "ok" and result["confirmed"] + result["corrected"] == 1
     assert api.audit_lots()["lots"][0]["audited"] == 1
     assert api.review_open()["count"] == 0  # a fila da verificação volta a ser a normal
+
+
+def test_audit_illegible_number_keeps_the_reading(approved) -> None:
+    items, _ = review.audit_queue(approved, LOT)
+    name = items[0].path.name
+    review.commit(items, {0: review.Entry(str(items[0].row.reading), "", False, True,
+                                          illegible_serial=True)})
+    row = _rows(approved)[name]
+    assert (row.status, row.review, row.meter_number, row.reading) == (
+        Status.REJECTED_LOW_QUALITY, Review.AUDIT_ILLEGIBLE, None, items[0].row.reading)
+    assert (approved / LOT / "Rejeitadas" / "Baixa qualidade" / name).exists()
