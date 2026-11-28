@@ -9,7 +9,8 @@ item 1.7).
 O orquestrador não acessa a planilha nem move arquivos: só decide a linha de cada
 imagem. Os estágios entram por injeção, para que os testes usem versões falsas e
 para que o leitor provisório seja trocado na ET6 sem mexer aqui (E70, tomada
-dividida na ET5c). O filtro de Parâmetros (item 9) fica fora do esqueleto (E08; ET8).
+dividida na ET5c). Com uma planilha de Parâmetros, o filtro (item 9) entra depois da
+triagem e o validador 13.4 depois do leitor (ET8, T8.3).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from meter_reader.detections import PhotoRecord, empty_field
 from meter_reader.detector import DetectionResult
 from meter_reader.integrity import check_integrity
 from meter_reader.pairing import index_by_photo
+from meter_reader.parameters import ParametersTable, filter_row, validate_row
 from meter_reader.triage import TriageResult
 
 
@@ -88,7 +90,8 @@ def detector_decision(name: str, detection: DetectionResult, meter_type: str) ->
 
 def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: TriageStage,
                   detector: DetectorStage, reader: ReaderStage,
-                  records: list[PhotoRecord] | None = None) -> ControlRow:
+                  records: list[PhotoRecord] | None = None,
+                  parameters: ParametersTable | None = None) -> ControlRow:
     """Decide a linha da planilha de uma imagem.
 
     Com `records`, acrescenta o registro da foto para o painel de revisão (T8.2) quando
@@ -109,6 +112,11 @@ def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: Triage
     if result.rejection is not None:
         return ControlRow.rejected(name, result.rejection)
 
+    expected = pairing.row.expected_meter_number   # item 9: filtro de Parâmetros
+    filtered = filter_row(name, expected, parameters, meter_type_of(result.meter_type))
+    if filtered is not None:
+        return filtered
+
     detection = detector.predict(path)           # itens 10 a 12
     decided = detector_decision(name, detection, result.meter_type)
     record = None
@@ -121,7 +129,8 @@ def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: Triage
             out = reader.read(path, pairing.row, result.meter_type, detection)
         if out.photo_name != name:
             raise ValueError("O estágio de leitura devolveu a linha de outra foto.")
-    out = _typed(out, detection, result.meter_type)
+    out = validate_row(_typed(out, detection, result.meter_type), expected,  # item 13.4
+                       parameters)
     if records is not None and detection.passes_gate:
         record = record or _boxes_only(name, detection)
         records.append(replace(record, meter_type=None if out.meter_type is None
@@ -152,7 +161,9 @@ def _typed(row: ControlRow, detection: DetectionResult, triage_type: str) -> Con
 
 def process_images(paths: Iterable[Path], batch: ExtractionBatch, triage: TriageStage,
                    detector: DetectorStage, reader: ReaderStage,
-                   records: list[PhotoRecord] | None = None) -> list[ControlRow]:
+                   records: list[PhotoRecord] | None = None,
+                   parameters: ParametersTable | None = None) -> list[ControlRow]:
     """Decide as linhas de todas as imagens, na ordem recebida (e os registros, se pedidos)."""
     index = index_by_photo(batch)
-    return [process_image(p, index, triage, detector, reader, records) for p in paths]
+    return [process_image(p, index, triage, detector, reader, records, parameters)
+            for p in paths]

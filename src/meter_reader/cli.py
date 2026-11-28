@@ -1,6 +1,8 @@
 """Comando de linha do esqueleto do veículo (E08; D4).
 
-    meter-reader analisar --fotos <pasta> --base <BaseExtracao_DDMMAAAA_Dia.csv> [--complementar]
+    meter-reader analisar --fotos <pasta> --base <BaseExtracao_DDMMAAAA_Dia.csv>
+                          [--parametros <planilha.xlsx>] [--complementar]
+    meter-reader modelo-parametros --saida <arquivo.xlsx>
 
 Sequência: lê e valida o BaseExtracao inteiro -> confere a pasta das fotos e
 o lote -> carrega a triagem, o detector e o leitor -> decide a linha de cada imagem -> grava a
@@ -36,6 +38,8 @@ from meter_reader.detections import DetectionsFileError, detections_file_name, s
 from meter_reader.extraction import ExtractionFileError, read_extraction
 from meter_reader.feedback import Summary, format_feedback
 from meter_reader.machine import describe_machine
+from meter_reader.parameters import (TEMPLATE_NAME, ParametersFileError, ParametersTable,
+                                     load_parameters, write_template)
 from meter_reader.detector import PRODUCT_DETECTOR_SHA256, DetectorArtifactError, load_detector
 from meter_reader.pipeline import (DetectorStage, ProvisionalReading, ReaderStage, TriageStage,
                                    process_images)
@@ -101,6 +105,7 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
             output_root: Path, triage_factory: Callable[[], TriageStage],
             triage_version: str, detector_factory: Callable[[], DetectorStage],
             detector_version: str, reader_factory: Callable[[], ReaderStage],
+            parameters: ParametersTable | None = None,
             now: Callable[[], datetime] = datetime.now) -> RunResult:
     """Executa um processamento completo ou complementar."""
     batch = read_extraction(base_path)  # falha cedo, antes de tocar em qualquer foto
@@ -122,14 +127,15 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
     triage, detector = triage_factory(), detector_factory()
     start = time.perf_counter()  # mede só o processamento das imagens (E115)
     records = []
-    rows = process_images(images, batch, triage, detector, reader, records)
+    rows = process_images(images, batch, triage, detector, reader, records, parameters)
     ms_per_image = 1000 * (time.perf_counter() - start) / len(images)
 
     kind = RunKind.COMPLEMENTARY if exists else RunKind.FULL
+    state = PARAMETERS_DISABLED if parameters is None else parameters.state
     record = ExecutionRecord(now(), kind, EXECUTION_PROFILE,
                              f"triagem {triage_version}; detector {detector_version}; "
                              f"leitura {reader.version}",
-                             PARAMETERS_DISABLED, len(images), ms_per_image,
+                             state, len(images), ms_per_image,
                              describe_machine(), torch.get_num_threads())
     lot.mkdir(parents=True, exist_ok=True)
     save_control(control_path, rows, record)  # primeiro grava a planilha
@@ -148,7 +154,7 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
     stale = folders.stale_copies(rows, lot)
     stale_file = folders.write_stale_list(lot, stale, batch.batch_date)
     feedback = format_feedback(
-        Summary.from_rows(rows), control_path, updated=exists, parameters=PARAMETERS_DISABLED,
+        Summary.from_rows(rows), control_path, updated=exists, parameters=state,
         stale_by_folder=folders.stale_by_folder(stale, lot),
         stale_list=None if stale_file is None else stale_file.name,
         provisional=isinstance(reader, ProvisionalReading))
@@ -167,16 +173,30 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--fotos", required=True, type=Path, help="Pasta com as fotos do lote.")
     run.add_argument("--base", required=True, type=Path,
                      help="Arquivo BaseExtracao_DDMMAAAA_Dia.csv do lote.")
+    run.add_argument("--parametros", type=Path, default=None,
+                     help="Planilha de Parâmetros (.xlsx), opcional.")
     run.add_argument("--complementar", action="store_true",
                      help="Processa as fotos restantes de um lote já processado.")
+    template = commands.add_parser("modelo-parametros",
+                                   help="Grava o modelo vazio da planilha de Parâmetros.")
+    template.add_argument("--saida", type=Path, default=Path(TEMPLATE_NAME),
+                          help="Arquivo .xlsx a gravar.")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Ponto de entrada do comando meter-reader."""
     args = _parser().parse_args(argv)
+    if args.command == "modelo-parametros":
+        try:
+            print(f"Modelo gravado em {write_template(args.saida)}")
+        except ParametersFileError as exc:
+            print(f"Erro: {exc}", file=sys.stderr)
+            return EXIT_INPUT
+        return EXIT_OK
     start = time.perf_counter()
     try:
+        parameters = None if args.parametros is None else load_parameters(args.parametros)
         output_root = get_output_dir()
         triage_artifact = get_triage_artifact()
         detector_artifact = get_detector_artifact()
@@ -187,12 +207,13 @@ def main(argv: list[str] | None = None) -> int:
             triage_version=f"C4 {PRODUCT_TRIAGE_SHA256[:12]}",
             detector_factory=lambda: load_detector(detector_artifact, PRODUCT_DETECTOR_SHA256),
             detector_version=f"S1_coco {PRODUCT_DETECTOR_SHA256[:12]}",
-            reader_factory=lambda: _load_reader(reader_artifact))
+            reader_factory=lambda: _load_reader(reader_artifact), parameters=parameters)
     except AlreadyProcessedError as exc:
         print(exc, file=sys.stderr)
         return EXIT_ALREADY_PROCESSED
     except (ConfigError, ExtractionFileError, ControlFileError, DetectionsFileError,
-            TriageArtifactError, DetectorArtifactError, ReaderArtifactError, InputError) as exc:
+            ParametersFileError, TriageArtifactError, DetectorArtifactError,
+            ReaderArtifactError, InputError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return EXIT_INPUT
     elapsed = time.perf_counter() - start

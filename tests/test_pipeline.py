@@ -295,3 +295,46 @@ def test_detailed_reader_record_is_used(tmp_path) -> None:
     process_images([img], _batch("a.jpg"), FakeTriage(), FakeDetector(), DetailedReading(),
                    records)
     assert records[0].consumption.text == "10" and records[0].meter_type == "Digital"
+
+
+# ---------------------------------------------------------------------
+# Parâmetros: filtro depois da triagem e validador 13.4 (T8.3)
+# ---------------------------------------------------------------------
+
+from meter_reader.parameters import MeterParameters, ParametersTable  # noqa: E402
+
+
+class ApprovingReading(SpyReading):
+    """Aprova sempre, com a leitura do CSV."""
+
+    def read(self, path, row, meter_type, detection):
+        self.calls.append((path.name, meter_type))
+        return ControlRow(path.name, row.expected_meter_number, "03", row.reading,
+                          Status.APPROVED, None)
+
+
+def test_meter_outside_parameters_is_not_processed_before_the_detector(tmp_path) -> None:
+    detector = FakeDetector()
+    table = ParametersTable("p.xlsx", {"ZZ": MeterParameters("B", 0, 99)})
+    row = _one(tmp_path, detector=detector, reader=ApprovingReading())
+    assert row.status is Status.APPROVED  # sem planilha, segue
+    img = _noise_image(tmp_path / "b.jpg")
+    out = process_images([img], _batch("b.jpg"), FakeTriage(), detector, ApprovingReading(),
+                         parameters=table)[0]
+    assert (out.status, out.reason, out.destination) == (
+        Status.NOT_PROCESSED, Reason.NOT_IN_PARAMETERS, None)
+    assert out.meter_type is MeterType.DIGITAL
+    assert detector.calls == ["a.jpg"]  # a foto filtrada não chega ao detector
+
+
+def test_parameters_validator_after_the_reader(tmp_path) -> None:
+    img = _noise_image(tmp_path / "a.jpg")
+    critical = ParametersTable("p.xlsx", {"A1": MeterParameters("A", 0, 99)})
+    out = process_images([img], _batch("a.jpg"), FakeTriage(), FakeDetector(),
+                         ApprovingReading(), parameters=critical)[0]
+    assert (out.status, out.reason, out.reading) == (Status.NEEDS_REVIEW,
+                                                     Reason.HIGH_CRITICALITY, 10)
+    narrow = ParametersTable("p.xlsx", {"A1": MeterParameters("B", 11, 99)})
+    out = process_images([img], _batch("a.jpg"), FakeTriage(), FakeDetector(),
+                         ApprovingReading(), parameters=narrow)[0]
+    assert out.reason is Reason.OUT_OF_PARAMETERS

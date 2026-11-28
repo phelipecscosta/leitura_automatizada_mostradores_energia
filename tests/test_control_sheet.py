@@ -175,3 +175,10 @@ def test_execution_record_vocabulary(field, value) -> None:
 def test_parameters_active_with_file_name() -> None:
     cs.ExecutionRecord(**{**_VALID_RECORD, "profile": "GPU",
                           "parameters": "ativa (Parametros.xlsx)"})
+
+
+def test_corrupted_file_gives_a_readable_error(tmp_path) -> None:
+    path = tmp_path / "c.xlsx"
+    path.write_bytes(b"isto nao e uma planilha")
+    with pytest.raises(cs.ControlFileError, match="Não foi possível abrir"):
+        cs.read_control(path)

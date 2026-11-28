@@ -251,3 +251,42 @@ def test_main_usa_o_leitor_real(configured, capsys) -> None:
     # sem número de série, o medidor1 vai para Verificar com o motivo do 13.1
     reasons = {r.photo_name: r.reason.value for r in rows if r.reason is not None}
     assert reasons["medidor1.jpg"] == "Número do medidor não localizado"
+
+
+
+# ---------------------------------------------------------------------
+# Parâmetros no comando (T8.3)
+# ---------------------------------------------------------------------
+
+
+def test_parameters_state_goes_to_execution_and_feedback(env) -> None:
+    from meter_reader.parameters import MeterParameters, ParametersTable
+    photos, out = env
+    table = ParametersTable("Parametros.xlsx", {"A1": MeterParameters("B", 0, 99)})
+    result = cli.analyze(photos, photos / BASE_NAME, complementary=False, output_root=out,
+                         triage_factory=FakeTriage, triage_version="C4 teste",
+                         detector_factory=FakeDetector, detector_version="teste",
+                         reader_factory=ProvisionalReading, parameters=table,
+                         now=lambda: datetime(2026, 11, 10, 16))
+    rows, executions = read_control(result.control_path)
+    assert executions[0].parameters == "ativa (Parametros.xlsx)"
+    assert "Validação por Parâmetros: ativa (Parametros.xlsx)" in result.feedback
+    # medidor2 (A2) não está na planilha: fica na origem como "Não processada"
+    assert (photos / "medidor2.JPG").exists()
+    assert {r.photo_name: r.status.value for r in rows}["medidor2.JPG"] == "Não processada"
+
+
+def test_template_command(tmp_path) -> None:
+    target = tmp_path / "Modelo.xlsx"
+    assert cli.main(["modelo-parametros", "--saida", str(target)]) == cli.EXIT_OK
+    assert target.exists()
+
+
+def test_invalid_parameters_stop_before_anything(env, capsys) -> None:
+    photos, out = env
+    bad = photos.parent / "Parametros.xlsx"
+    bad.write_bytes(b"nao e planilha")
+    assert cli.main(["analisar", "--fotos", str(photos), "--base", str(photos / BASE_NAME),
+                     "--parametros", str(bad)]) == cli.EXIT_INPUT
+    assert "Parâmetros inválida" in capsys.readouterr().err
+    assert (photos / "medidor1.jpg").exists()  # nada foi movido

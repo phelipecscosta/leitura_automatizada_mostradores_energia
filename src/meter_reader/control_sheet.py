@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -226,7 +227,8 @@ def read_control(path: Path | str) -> tuple[list[ControlRow], list[ExecutionReco
     """Lê e valida a planilha de controle inteira."""
     try:
         workbook = load_workbook(path, read_only=True, data_only=True)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+        # BadZipFile não deriva de OSError: um .xlsx corrompido também cai aqui
         raise ControlFileError("Não foi possível abrir a planilha de controle.") from exc
     try:
         rows = _read_sheet(workbook, CONTROL_SHEET, CONTROL_COLUMNS, _cells_to_row)

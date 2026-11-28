@@ -19,7 +19,7 @@ linha da planilha. Não lê disco nem carrega modelo. Regras:
   - 13.3 (digital): `function_decision`, pelo limiar da R17 e o motivo da R-b.
 - Sem falha: "Processada com sucesso", com o número e a leitura do CSV (na transição,
   vale o valor do CSV, como na T-a).
-O 13.4 (Parâmetros) fica para a ET8 (E08).
+O 13.4 (Parâmetros) fica em meter_reader.parameters, aplicado pelo orquestrador (T8.3).
 """
 
 from __future__ import annotations
