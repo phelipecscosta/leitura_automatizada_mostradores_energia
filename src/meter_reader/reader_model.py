@@ -43,6 +43,20 @@ _THRESHOLD_KEYS = ("d1_logit", "limiar_inferior_log", "temperatura_texto", "limi
 BATCH = 64
 
 from meter_reader.machine import exact_gpu_math  # noqa: E402,F401  (nome mantido aqui)
+def _text_and_features(trunk: Reader, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """Logits do texto e atributos do tronco com uma única passada da espinha (T8.4a).
+
+    Faz as mesmas contas de `Reader.forward` (ramo do texto) e de `trunk_features`, na
+    mesma ordem, sem a segunda passada da espinha e sem o ramo da função por CTC, que o
+    produto não usa (a função vem das cabeças da R12). Os números são os mesmos.
+    """
+    f = trunk.backbone(x)                               # (B, C, H, T)
+    b, c, h, t = f.shape
+    features = f.permute(0, 3, 1, 2).reshape(b, t, c * h)
+    seq, _ = trunk.rnn(trunk.project(features))
+    return trunk.text_head(seq), features
+
+
 class ReaderArtifactError(ValueError):
     """Artefato do leitor ausente, adulterado ou de outro formato."""
 
@@ -126,8 +140,9 @@ class ReaderModel:
                 x = torch.stack([reader_tensor(c) for c in crops[start:start + BATCH]])
                 x = x.to(self.device)
                 for k, (trunk, heads) in enumerate(zip(self.trunks, self.heads)):
-                    out[k]["texto"].append(trunk(x)["texto"].float().log_softmax(-1).cpu())
-                    func, two = heads(trunk_features(trunk, x).float())
+                    texto, features = _text_and_features(trunk, x)
+                    out[k]["texto"].append(texto.float().log_softmax(-1).cpu())
+                    func, two = heads(features.float())
                     out[k]["funcao"].append(func.softmax(-1).cpu())
                     out[k]["duas"].append(two.cpu())
         return [{key: torch.cat(v) for key, v in o.items()} for o in out]

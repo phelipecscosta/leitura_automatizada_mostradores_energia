@@ -120,3 +120,18 @@ def test_leitor_na_gpu_desliga_o_tf32():
     trunks, heads = _model()
     ReaderModel(trunks, heads, LIMITS, device="cuda")
     assert not torch.backends.cudnn.allow_tf32
+
+
+def test_single_backbone_pass_gives_the_same_numbers() -> None:
+    # T8.4a: a passada única da espinha reproduz Reader.forward e trunk_features
+    from meter_reader.reader import Reader
+    from meter_reader.reader_heads import trunk_features
+    from meter_reader.reader_model import _text_and_features
+
+    torch.manual_seed(0)
+    trunk = Reader("L2-12", pretrained=False).eval()
+    x = torch.randn(2, 3, 48, 192)
+    with torch.no_grad():
+        texto, features = _text_and_features(trunk, x)
+        assert torch.equal(texto, trunk(x)["texto"])
+        assert torch.equal(features, trunk_features(trunk, x))

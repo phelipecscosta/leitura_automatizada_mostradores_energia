@@ -18,7 +18,7 @@ from meter_reader.extraction import ExtractionFileError, read_extraction
 from meter_reader.pipeline import ProvisionalReading
 from meter_reader.service import RunPlan, Stages
 
-PLAN = RunPlan("cpu", 2, 1)
+PLAN = RunPlan(2, 0, 1)
 
 
 @pytest.fixture
@@ -56,7 +56,8 @@ def test_full_run_moves_saves_and_reports(env) -> None:
                                             "poste.jpg"]  # a ordem do nome, mesmo em paralelo
     record = executions[0]
     assert record.model_versions == "triagem C4 teste; detector teste; leitura provisorio"
-    assert (record.images, record.workers, record.threads, record.profile) == (4, 2, 1, "CPU")
+    assert (record.images, record.workers, record.threads, record.profile) == (
+        4, "2 na CPU", 1, "CPU")
     assert "núcleos lógicos" in record.machine
     assert "gerada" in result.feedback and "medidor1" not in result.feedback
     assert result.summary.total == 4
@@ -159,13 +160,41 @@ def test_progress_reports_every_photo(env) -> None:
 # ---------------------------------------------------------------------
 
 
-def test_parallel_result_equals_sequential(env) -> None:
+def test_parallel_and_hybrid_results_equal_sequential(env) -> None:
     photos, _, _ = env
     batch = read_extraction(photos / BASE_NAME)
     images = service.list_images(photos)
-    one = service.process_lot(images, batch, fake_stages(), RunPlan("cpu", 1, 1))
-    many = service.process_lot(images, batch, fake_stages(), RunPlan("cpu", 4, 1))
-    assert one[0] == many[0] and one[1] == many[1] and many[2] is False
+    one = service.process_lot(images, batch, RunPlan(1, 0, 1), fake_stages())
+    many = service.process_lot(images, batch, RunPlan(4, 0, 1), fake_stages())
+    hybrid = service.process_lot(images, batch, RunPlan(2, 1, 1), fake_stages(), fake_stages())
+    gpu_only = service.process_lot(images, batch, RunPlan(0, 2, 1), None, fake_stages())
+    for other in (many, hybrid, gpu_only):
+        assert other[0] == one[0] and other[1] == one[1] and other[2] is False
+
+
+def test_hybrid_uses_both_devices(env) -> None:
+    photos, _, _ = env
+    batch = read_extraction(photos / BASE_NAME)
+    images = service.list_images(photos)
+    seen = {"cpu": 0, "gpu": 0}
+    lock = threading.Lock()
+
+    class Counting(FakeTriage):
+        def __init__(self, name):
+            self.name = name
+
+        def predict(self, path):
+            import time
+            with lock:
+                seen[self.name] += 1
+            time.sleep(0.02)  # dá tempo de os dois trabalhadores pegarem fotos
+            return super().predict(path)
+
+    cpu = Stages(Counting("cpu"), FakeDetector(), ProvisionalReading())
+    gpu = Stages(Counting("gpu"), FakeDetector(), ProvisionalReading())
+    service.process_lot(images, batch, RunPlan(1, 1, 1), cpu, gpu)
+    # a órfã não chega à triagem: 3 das 4 fotos, divididas entre os dois dispositivos
+    assert seen["cpu"] >= 1 and seen["gpu"] >= 1 and sum(seen.values()) == 3
 
 
 class FailingGPUDetector(FakeDetector):
@@ -188,9 +217,9 @@ def test_gpu_failure_falls_back_to_cpu_without_losing_photos(env) -> None:
     batch = read_extraction(photos / BASE_NAME)
     images = service.list_images(photos)
     gpu = Stages(FakeTriage(), FailingGPUDetector(), ProvisionalReading())
-    rows, records, fell_back = service.process_lot(images, batch, gpu, RunPlan("cuda", 1, 1),
+    rows, records, fell_back = service.process_lot(images, batch, RunPlan(0, 1, 1), None, gpu,
                                                    cpu_fallback=fake_stages)
-    expected = service.process_lot(images, batch, fake_stages(), RunPlan("cpu", 1, 1))
+    expected = service.process_lot(images, batch, RunPlan(1, 0, 1), fake_stages())
     assert fell_back is True and rows == expected[0] and records == expected[1]
 
 
@@ -203,9 +232,9 @@ def test_other_errors_are_not_hidden_by_the_fallback(env) -> None:
 
     batch = read_extraction(photos / BASE_NAME)
     with pytest.raises(RuntimeError, match="defeito"):
-        service.process_lot(service.list_images(photos), batch,
+        service.process_lot(service.list_images(photos), batch, RunPlan(0, 1, 1), None,
                             Stages(FakeTriage(), Broken(), ProvisionalReading()),
-                            RunPlan("cuda", 1, 1), cpu_fallback=fake_stages)
+                            cpu_fallback=fake_stages)
 
 
 # ---------------------------------------------------------------------
@@ -214,38 +243,45 @@ def test_other_errors_are_not_hidden_by_the_fallback(env) -> None:
 
 
 @pytest.mark.parametrize("logical, gpu, expected", [
-    (2, False, [RunPlan("cpu", 1, 1)]),
-    (4, False, [RunPlan("cpu", 1, 3), RunPlan("cpu", 3, 1)]),
-    (20, False, [RunPlan("cpu", 1, 19), RunPlan("cpu", 8, 1), RunPlan("cpu", 8, 2),
-                 RunPlan("cpu", 6, 3), RunPlan("cpu", 4, 4)]),
-    (4, True, [RunPlan("cpu", 1, 3), RunPlan("cpu", 3, 1), RunPlan("cuda", 1, 3),
-               RunPlan("cuda", 2, 1)]),
+    (2, False, [RunPlan(1, 0, 1)]),
+    (4, False, [RunPlan(1, 0, 3), RunPlan(3, 0, 1)]),
+    (20, False, [RunPlan(1, 0, 19), RunPlan(8, 0, 1), RunPlan(8, 0, 2), RunPlan(6, 0, 3),
+                 RunPlan(4, 0, 4)]),
+    (4, True, [RunPlan(1, 0, 3), RunPlan(3, 0, 1), RunPlan(0, 1, 3), RunPlan(0, 2, 1)]),
 ])
 def test_candidate_plans_use_every_core_but_one(logical, gpu, expected) -> None:
     plans = service.candidate_plans(logical, gpu)
     assert plans == expected
-    assert all(p.workers * p.threads <= max(1, logical - 1) for p in plans if p.device == "cpu")
+    assert all(p.cpu_workers * p.threads <= max(1, logical - 1) for p in plans)
 
 
-def _counting_engine(tmp_path, gpu=None):
+def test_hybrid_plans_add_the_gpu_to_the_best_cpu() -> None:
+    assert service.hybrid_plans(RunPlan(8, 0, 1)) == [RunPlan(8, 1, 1), RunPlan(8, 2, 1),
+                                                      RunPlan(7, 1, 1)]
+    assert service.hybrid_plans(RunPlan(1, 0, 3)) == [RunPlan(1, 1, 3), RunPlan(1, 2, 3)]
+
+
+def _speed(cpu, gpu, plan, images):
+    """Medida falsa: cada trabalhador de CPU faz 10 fotos/s, cada um de GPU, 20."""
+    return 1000.0 / (10 * plan.cpu_workers + 20 * plan.gpu_workers)
+
+
+def _engine(tmp_path, monkeypatch, cores, gpu=None, speed=_speed):
     measured = []
-    engine = fake_engine(tmp_path, gpu=gpu)
-    original = service.measure
 
-    def spy(stages, plan, images):
+    def spy(cpu, gpu_stages, plan, images):
         measured.append(plan)
-        # mais rápido quanto mais fotos simultâneas; a GPU, mais ainda
-        return 100.0 / plan.workers / (3 if plan.device == "cuda" else 1)
+        return speed(cpu, gpu_stages, plan, images)
 
-    return engine, measured, spy, original
+    monkeypatch.setattr(service, "measure", spy)
+    monkeypatch.setattr(service.machine, "logical_cores", lambda: cores)
+    return fake_engine(tmp_path, gpu=gpu), measured
 
 
 def test_plan_is_measured_once_and_saved(tmp_path, monkeypatch) -> None:
-    engine, measured, spy, _ = _counting_engine(tmp_path)
-    monkeypatch.setattr(service, "measure", spy)
-    monkeypatch.setattr(service.machine, "logical_cores", lambda: 4)
+    engine, measured = _engine(tmp_path, monkeypatch, 4)
     first = engine.plan()
-    assert first == RunPlan("cpu", 3, 1) and len(measured) == 2
+    assert first == RunPlan(3, 0, 1) and len(measured) == 2
     saved = json.loads((tmp_path / service.PERFORMANCE_FILE).read_text(encoding="utf-8"))
     assert saved["assinatura"]["nucleos_logicos"] == 4 and len(saved["medidas"]) == 2
     assert engine.plan() == first and len(measured) == 2  # lido do arquivo, sem medir
@@ -253,21 +289,27 @@ def test_plan_is_measured_once_and_saved(tmp_path, monkeypatch) -> None:
 
 
 def test_hardware_change_triggers_new_calibration(tmp_path, monkeypatch) -> None:
-    engine, measured, spy, _ = _counting_engine(tmp_path)
-    monkeypatch.setattr(service, "measure", spy)
-    monkeypatch.setattr(service.machine, "logical_cores", lambda: 4)
+    engine, measured = _engine(tmp_path, monkeypatch, 4)
     engine.plan()
     monkeypatch.setattr(service.machine, "logical_cores", lambda: 8)
-    assert engine.plan() == RunPlan("cpu", 7, 1) and len(measured) == 2 + 4
+    assert engine.plan() == RunPlan(7, 0, 1) and len(measured) == 2 + 4
 
 
-def test_gpu_is_used_only_when_it_wins_and_can_be_forced(tmp_path, monkeypatch) -> None:
-    engine, _, spy, _ = _counting_engine(tmp_path, gpu="GPU de teste")
-    monkeypatch.setattr(service, "measure", spy)
-    monkeypatch.setattr(service.machine, "logical_cores", lambda: 4)
-    assert engine.plan() == RunPlan("cuda", 2, 1)      # a GPU ganhou na medida
-    assert engine.plan("cpu") == RunPlan("cpu", 3, 1)  # forçado, sem medir de novo
-    assert engine.plan("gpu").device == "cuda"
+def test_hybrid_wins_when_the_rates_add_up(tmp_path, monkeypatch) -> None:
+    engine, measured = _engine(tmp_path, monkeypatch, 4, gpu="GPU de teste")
+    plan = engine.plan()
+    assert plan == RunPlan(3, 2, 1) and plan.kind == "hibrido"
+    assert RunPlan(0, 2, 1) in measured and RunPlan(3, 1, 1) in measured
+    assert engine.plan("cpu") == RunPlan(3, 0, 1)  # forçado, sem medir de novo
+    assert engine.plan("gpu").kind == "gpu"
+
+
+def test_slow_gpu_is_left_out(tmp_path, monkeypatch) -> None:
+    def gpu_hurts(cpu, gpu, plan, images):  # a GPU atrapalha: o melhor é só CPU
+        return 100.0 / max(1, plan.cpu_workers) + 50.0 * plan.gpu_workers
+
+    engine, _ = _engine(tmp_path, monkeypatch, 4, gpu="GPU lenta", speed=gpu_hurts)
+    assert engine.plan() == RunPlan(3, 0, 1)
 
 
 def test_forcing_gpu_without_gpu_is_refused(tmp_path) -> None:
@@ -286,8 +328,14 @@ def test_gpu_failing_the_warmup_is_ignored(tmp_path) -> None:
 
 def test_real_measure_runs_on_synthetic_images(tmp_path) -> None:
     images = service.synthetic_images(tmp_path, 2)
-    ms = service.measure(fake_stages(), RunPlan("cpu", 2, 1), images)
-    assert ms >= 0 and all(p.suffix == ".jpg" for p in images)
+    assert service.measure(fake_stages(), fake_stages(), RunPlan(2, 1, 1), images) >= 0
+    assert all(p.suffix == ".jpg" for p in images)
+
+
+def test_plan_descriptions() -> None:
+    assert service.describe_plan(RunPlan(7, 2, 1)) == (
+        "CPU e GPU: 7 na CPU + 2 na GPU ao mesmo tempo, 1 thread(s) por foto")
+    assert service.describe_workers(RunPlan(0, 2, 4)) == "2 na GPU"
 
 
 def test_config_dir_override(tmp_path, monkeypatch) -> None:

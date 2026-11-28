@@ -3,16 +3,18 @@
 É a camada que a janela e o comando chamam (D1′). Reúne:
 
 - os estágios (triagem, detector e leitor) carregados uma vez por dispositivo;
-- o plano de execução: dispositivo, fotos simultâneas e threads por foto. Modelos
-  pequenos, uma foto por vez, rendem pouco com muitas threads; o processador inteiro é
-  usado processando várias fotos ao mesmo tempo (P-b). Os modelos são compartilhados
-  entre as fotos: nenhum altera estado na inferência;
-- a calibração: na primeira análise numa máquina, mede algumas combinações sobre
-  imagens sintéticas e grava a mais rápida num arquivo local (desempenho.json). Refaz
-  sozinha se o processador, a GPU ou a versão do software mudar. A GPU só é usada se
-  ganhar da CPU (E06);
+- o plano de execução: quantas fotos são processadas ao mesmo tempo na CPU e na GPU, e
+  as threads por foto. Modelos pequenos, uma foto por vez, rendem pouco com muitas
+  threads; o processador inteiro é usado com várias fotos ao mesmo tempo (P-b). No
+  perfil híbrido, a CPU e a GPU processam fotos diferentes ao mesmo tempo, tirando da
+  mesma fila: as vazões se somam. Os modelos são compartilhados entre as fotos: nenhum
+  altera estado na inferência;
+- a calibração: na primeira análise numa máquina, mede combinações de CPU, de GPU e
+  híbridas sobre imagens sintéticas e grava a mais rápida num arquivo local
+  (desempenho.json). Refaz sozinha se o processador, a GPU ou a versão do software
+  mudar (E06);
 - o retorno à CPU: se a GPU falhar no meio do lote, a foto é refeita na CPU e o
-  restante segue na CPU, sem perder nada;
+  trabalhador da GPU continua na CPU até o fim, sem perder nada;
 - o processamento do lote (spec 2.5): planilha -> detecções e cópia do BaseExtracao ->
   movimentação (E71). Cancelar antes do fim não grava nem move nada.
 """
@@ -20,15 +22,15 @@
 from __future__ import annotations
 
 import importlib.metadata
+import itertools
 import json
 import os
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -41,8 +43,8 @@ from meter_reader import folders, machine
 from meter_reader.config import inside_data_dir
 from meter_reader.contracts import ControlRow
 from meter_reader.control_sheet import (PARAMETERS_DISABLED, PROFILE_CPU, PROFILE_GPU,
-                                        PROFILE_GPU_FALLBACK, ExecutionRecord, RunKind,
-                                        control_file_name, save_control)
+                                        PROFILE_GPU_FALLBACK, PROFILE_HYBRID, ExecutionRecord,
+                                        RunKind, control_file_name, save_control)
 from meter_reader.detections import PhotoRecord, detections_file_name, save_detections
 from meter_reader.extraction import read_extraction
 from meter_reader.feedback import Summary, format_feedback
@@ -63,10 +65,11 @@ ALREADY_PROCESSED_MESSAGE = (
 
 CPU, CUDA = "cpu", "cuda"
 MAX_WORKERS = 8          # teto de fotos simultâneas: memória das máquinas de 8 GB (E04)
-CALIBRATION_IMAGES = 16  # mínimo de imagens medidas por combinação
+CALIBRATION_IMAGES = 32  # mínimo de imagens medidas por combinação
+CALIBRATION_PER_WORKER = 4  # e ao menos 4 por foto simultânea, para diluir a última rodada
 CONFIG_DIR_VAR = "METER_READER_CONFIG_DIR"
 PERFORMANCE_FILE = "desempenho.json"
-PERFORMANCE_FORMAT = 1
+PERFORMANCE_FORMAT = 2
 
 Progress = Callable[[int, str], None]
 
@@ -93,11 +96,22 @@ class Stages(NamedTuple):
 
 @dataclass(frozen=True)
 class RunPlan:
-    """Como processar: dispositivo, fotos simultâneas e threads do PyTorch por foto."""
+    """Como processar: fotos ao mesmo tempo na CPU e na GPU, e threads do PyTorch por
+    foto. Só CPU: gpu_workers = 0; só GPU: cpu_workers = 0; híbrido: os dois."""
 
-    device: str
-    workers: int
+    cpu_workers: int
+    gpu_workers: int
     threads: int
+
+    @property
+    def uses_gpu(self) -> bool:
+        return self.gpu_workers > 0
+
+    @property
+    def kind(self) -> str:
+        if not self.uses_gpu:
+            return "cpu"
+        return "gpu" if self.cpu_workers == 0 else "hibrido"
 
 
 @dataclass(frozen=True)
@@ -132,20 +146,30 @@ def thread_budget(logical: int) -> int:
 
 
 def candidate_plans(logical: int, gpu: bool) -> list[RunPlan]:
-    """Combinações medidas na calibração. Na CPU: 1 foto com todas as threads e várias
-    fotos com 1 a 4 threads cada. Na GPU: 1, 2 ou 4 fotos preparadas ao mesmo tempo na
-    CPU (abrir o arquivo e o realce), com as redes na GPU."""
+    """Primeira rodada da calibração. Na CPU: 1 foto com todas as threads e várias fotos
+    com 1 a 4 threads cada. Na GPU: 1, 2 ou 4 fotos ao mesmo tempo (a CPU prepara as
+    fotos; as redes rodam na GPU). As híbridas dependem da melhor CPU (hybrid_plans)."""
     budget = thread_budget(logical)
-    plans = [RunPlan(CPU, 1, budget)]
+    plans = [RunPlan(1, 0, budget)]
     for threads in (1, 2, 3, 4):
         workers = min(MAX_WORKERS, budget // threads)
         if workers >= 2:
-            plans.append(RunPlan(CPU, workers, threads))
+            plans.append(RunPlan(workers, 0, threads))
     if gpu:
         for workers in (1, 2, 4):
             if workers <= budget:
-                plans.append(RunPlan(CUDA, workers, max(1, min(4, budget // workers))))
+                plans.append(RunPlan(0, workers, max(1, min(4, budget // workers))))
     return list(dict.fromkeys(plans))  # sem repetidos, na ordem
+
+
+def hybrid_plans(best_cpu: RunPlan) -> list[RunPlan]:
+    """Segunda rodada: a melhor combinação de CPU somada a 1 ou 2 fotos na GPU, e a
+    mesma com uma foto a menos na CPU, para sobrar processador para alimentar a GPU."""
+    w, t = best_cpu.cpu_workers, best_cpu.threads
+    plans = [RunPlan(w, 1, t), RunPlan(w, 2, t)]
+    if w > 1:
+        plans.append(RunPlan(w - 1, 1, t))
+    return plans
 
 
 def config_dir() -> Path:
@@ -202,17 +226,74 @@ def exercise(stages: Stages, path: Path) -> None:
         model.read([image.crop((150, 230, 330, 260))], "numero_serie")
 
 
-def measure(stages: Stages, plan: RunPlan, images: list[Path]) -> float:
+def measure(cpu: Stages | None, gpu: Stages | None, plan: RunPlan,
+            images: list[Path]) -> float:
     """Milissegundos por foto de um plano, depois de um aquecimento por trabalhador."""
-    torch.set_num_threads(plan.threads)
-    count = max(CALIBRATION_IMAGES, 2 * plan.workers)
+    total = plan.cpu_workers + plan.gpu_workers
+    count = max(CALIBRATION_IMAGES, CALIBRATION_PER_WORKER * total)
     work = [images[i % len(images)] for i in range(count)]
-    with ThreadPoolExecutor(plan.workers) as pool:
-        list(pool.map(lambda p: exercise(stages, p), work[:plan.workers]))
-        start = time.perf_counter()
-        list(pool.map(lambda p: exercise(stages, p), work))
-        elapsed = time.perf_counter() - start
-    return 1000 * elapsed / count
+    run_parallel(total, plan, cpu, gpu, lambda stages, i: exercise(stages, work[i]))
+    start = time.perf_counter()
+    run_parallel(count, plan, cpu, gpu, lambda stages, i: exercise(stages, work[i]))
+    return 1000 * (time.perf_counter() - start) / count
+
+
+def run_parallel(count: int, plan: RunPlan, cpu: Stages | None, gpu: Stages | None,
+                 work: Callable[[Stages, int], object], cancelled: Callable[[], bool] = _never,
+                 on_result: Callable[[int], None] | None = None,
+                 cpu_fallback: Callable[[], Stages] | None = None) -> tuple[list, bool]:
+    """Executa work(estágios, i) para i de 0 a count - 1, com os trabalhadores do plano
+    tirando índices de uma mesma fila. Devolve os resultados na ordem e se houve retorno
+    à CPU. Um erro que não seja falha da GPU interrompe tudo e sobe."""
+    torch.set_num_threads(plan.threads)
+    indexes = itertools.count()
+    lock = threading.Lock()
+    results: list = [None] * count
+    state: dict = {"error": None, "fell_back": False}
+
+    def fallback_stages() -> Stages:
+        if cpu is not None:
+            return cpu
+        if cpu_fallback is None:
+            raise RuntimeError("Sem estágios de CPU para o retorno.")
+        with lock:
+            state.setdefault("cpu", cpu_fallback())
+        return state["cpu"]
+
+    def loop(stages: Stages, on_gpu: bool) -> None:
+        while state["error"] is None and not cancelled():
+            with lock:
+                i = next(indexes)
+            if i >= count:
+                return
+            try:
+                results[i] = work(stages, i)
+            except Exception as exc:  # noqa: BLE001 — só a falha da GPU é tratada aqui
+                if not (on_gpu and _is_gpu_failure(exc)):
+                    state["error"] = exc
+                    return
+                state["fell_back"], on_gpu = True, False
+                try:
+                    stages = fallback_stages()
+                    results[i] = work(stages, i)
+                except Exception as again:  # noqa: BLE001
+                    state["error"] = again
+                    return
+            if on_result is not None:
+                with lock:
+                    on_result(i)
+
+    threads = ([threading.Thread(target=loop, args=(cpu, False), daemon=True)
+                for _ in range(plan.cpu_workers)]
+               + [threading.Thread(target=loop, args=(gpu, True), daemon=True)
+                  for _ in range(plan.gpu_workers)])
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    if state["error"] is not None:
+        raise state["error"]
+    return results, state["fell_back"]
 
 
 def _read_performance(path: Path, signature: dict) -> list[dict] | None:
@@ -239,12 +320,12 @@ def _write_performance(path: Path, signature: dict, measures: list[dict]) -> Non
         tmp.unlink(missing_ok=True)
 
 
-def _best(measures: list[dict], device: str | None) -> RunPlan | None:
-    usable = [m for m in measures if device is None or m["device"] == device]
-    if not usable:
-        return None
-    best = min(usable, key=lambda m: m["ms_por_foto"])
-    return RunPlan(best["device"], best["workers"], best["threads"])
+def _best(measures: list[dict], kind: str | None) -> RunPlan | None:
+    """Plano mais rápido; com `kind` ("cpu" ou "gpu"), só entre os daquele tipo."""
+    plans = [(RunPlan(m["cpu_workers"], m["gpu_workers"], m["threads"]), m["ms_por_foto"])
+             for m in measures]
+    usable = [(p, ms) for p, ms in plans if kind is None or p.kind == kind]
+    return min(usable, key=lambda pm: pm[1])[0] if usable else None
 
 
 # ---------------------------------------------------------------------
@@ -295,7 +376,7 @@ class Engine:
     def plan(self, profile: str = "auto", force: bool = False,
              progress: Progress = _no_progress) -> RunPlan:
         """Plano gravado para esta máquina, ou calibração (P-b). `profile`: "auto" (o mais
-        rápido), "cpu" ou "gpu" (forçados; usados no ensaio de paridade)."""
+        rápido, que pode ser híbrido), "cpu" ou "gpu" (forçados; ensaio de paridade)."""
         if profile not in ("auto", "cpu", "gpu"):
             raise InputError("Perfil desconhecido: use auto, cpu ou gpu.")
         gpu = self.usable_gpu()
@@ -307,22 +388,39 @@ class Engine:
         if measures is None:
             measures = self.calibrate(gpu is not None, progress)
             _write_performance(path, signature, measures)
-        device = {"auto": None, "cpu": CPU, "gpu": CUDA}[profile]
-        return _best(measures, device)
+        return _best(measures, None if profile == "auto" else profile)
 
     def calibrate(self, with_gpu: bool, progress: Progress = _no_progress) -> list[dict]:
-        """Mede cada combinação candidata; devolve as medidas (ms por foto)."""
-        plans = candidate_plans(machine.logical_cores(), with_gpu)
-        measures = []
+        """Mede as combinações em duas rodadas (só CPU e só GPU; depois as híbridas sobre
+        a melhor CPU) e devolve as medidas (ms por foto)."""
+        first = candidate_plans(machine.logical_cores(), with_gpu)
+        total = len(first) + (3 if with_gpu else 0)
+        measures: list[dict] = []
         with tempfile.TemporaryDirectory() as tmp:
             images = synthetic_images(Path(tmp))
-            for i, plan in enumerate(plans, start=1):
-                progress(i - 1, f"Ajustando o desempenho a este computador (só na primeira "
-                                f"vez): combinação {i} de {len(plans)}")
-                ms = measure(self.stages(plan.device), plan, images)
-                measures.append({**asdict(plan), "ms_por_foto": round(ms, 2)})
-        progress(len(plans), "Ajuste concluído.")
+
+            def run(plans: list[RunPlan]) -> None:
+                for plan in plans:
+                    progress(len(measures), "Ajustando o desempenho a este computador (só na "
+                                            f"primeira vez): medida {len(measures) + 1} de "
+                                            f"{total}")
+                    ms = measure(self.stages(CPU) if plan.cpu_workers else None,
+                                 self.stages(CUDA) if plan.gpu_workers else None, plan, images)
+                    measures.append({"cpu_workers": plan.cpu_workers,
+                                     "gpu_workers": plan.gpu_workers,
+                                     "threads": plan.threads, "ms_por_foto": round(ms, 2)})
+
+            run(first)
+            if with_gpu:
+                run([p for p in hybrid_plans(_best(measures, "cpu"))
+                     if p not in {_plan_of(m) for m in measures}])
+        progress(len(measures), "Ajuste concluído.")
         return measures
+
+
+def _plan_of(measure_entry: dict) -> RunPlan:
+    return RunPlan(measure_entry["cpu_workers"], measure_entry["gpu_workers"],
+                   measure_entry["threads"])
 
 
 def _is_gpu_failure(exc: BaseException) -> bool:
@@ -331,55 +429,36 @@ def _is_gpu_failure(exc: BaseException) -> bool:
     return isinstance(exc, RuntimeError) and "CUDA" in str(exc).upper()
 
 
-def process_lot(images: list[Path], batch, stages: Stages, plan: RunPlan,
-                parameters: ParametersTable | None = None, progress: Progress = _no_progress,
-                cancelled: Callable[[], bool] = _never,
+def process_lot(images: list[Path], batch, plan: RunPlan, cpu: Stages | None,
+                gpu: Stages | None = None, parameters: ParametersTable | None = None,
+                progress: Progress = _no_progress, cancelled: Callable[[], bool] = _never,
                 cpu_fallback: Callable[[], Stages] | None = None,
                 ) -> tuple[list[ControlRow], list[PhotoRecord], bool]:
-    """Decide as linhas e os registros de todas as fotos, na ordem recebida, com
-    `plan.workers` fotos ao mesmo tempo. Devolve também se houve retorno à CPU.
+    """Decide as linhas e os registros de todas as fotos, na ordem recebida, com os
+    trabalhadores do plano. Devolve também se houve retorno à CPU.
 
     Cancelamento: as fotos ainda não iniciadas são puladas e RunCancelled sobe; nada é
-    gravado. Falha da GPU: a foto é refeita na CPU e as seguintes também vão para a CPU.
+    gravado. Falha da GPU: a foto é refeita na CPU e o trabalhador segue na CPU.
     """
     index = index_by_photo(batch)
-    torch.set_num_threads(plan.threads)
-    state = {"stages": stages, "fell_back": False}
-    lock = threading.Lock()
+    done = itertools.count(1)
 
-    def one(path: Path):
-        if cancelled():
-            return None
-        current = state["stages"]
+    def work(stages: Stages, i: int):
         records: list[PhotoRecord] = []
-        try:
-            row = process_image(path, index, *current, records, parameters)
-        except Exception as exc:  # noqa: BLE001 — só a falha da GPU é tratada aqui
-            if cpu_fallback is None or not _is_gpu_failure(exc):
-                raise
-            with lock:
-                if not state["fell_back"]:
-                    state["stages"], state["fell_back"] = cpu_fallback(), True
-            records = []
-            row = process_image(path, index, *state["stages"], records, parameters)
+        row = process_image(images[i], index, *stages, records, parameters)
         return row, (records[0] if records else None)
 
-    results: list = [None] * len(images)
-    done = 0
-    with ThreadPoolExecutor(max(1, plan.workers)) as pool:
-        futures = {pool.submit(one, path): i for i, path in enumerate(images)}
-        for future in as_completed(futures):
-            outcome = future.result()
-            if outcome is None:
-                continue
-            results[futures[future]] = outcome
-            done += 1
-            progress(done, f"Foto {done:,} de {len(images):,}".replace(",", "."))
+    def finished(i: int) -> None:
+        n = next(done)
+        progress(n, f"Foto {n:,} de {len(images):,}".replace(",", "."))
+
+    results, fell_back = run_parallel(len(images), plan, cpu, gpu, work, cancelled, finished,
+                                      cpu_fallback)
     if cancelled():
         raise RunCancelled("Processamento cancelado. Nada foi gravado nem movido.")
     rows = [r[0] for r in results]
     records = [r[1] for r in results if r[1] is not None]
-    return rows, records, state["fell_back"]
+    return rows, records, fell_back
 
 
 def list_images(folder: Path) -> list[Path]:
@@ -427,25 +506,23 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
         raise InputError("A pasta indicada não contém imagens.")
 
     progress(0, "Carregando os modelos…")
-    stages = engine.stages(plan.device)
-    fallback = None
-    if plan.device != CPU:
-        cpu_plan = _cpu_threads_after_fallback(engine)
-        fallback = lambda: _switch_to_cpu(engine, cpu_plan)  # noqa: E731
+    cpu = engine.stages(CPU) if plan.cpu_workers else None
+    gpu = engine.stages(CUDA) if plan.uses_gpu else None
+    reader_version = (cpu or gpu).reader.version
     start = time.perf_counter()  # mede só o processamento das imagens (E115)
-    rows, records, fell_back = process_lot(images, batch, stages, plan, parameters, progress,
-                                           cancelled, fallback)
+    rows, records, fell_back = process_lot(images, batch, plan, cpu, gpu, parameters, progress,
+                                           cancelled, lambda: engine.stages(CPU))
     ms_per_image = 1000 * (time.perf_counter() - start) / len(images)
 
     kind = RunKind.COMPLEMENTARY if exists else RunKind.FULL
-    profile = (PROFILE_CPU if plan.device == CPU
-               else PROFILE_GPU_FALLBACK if fell_back else PROFILE_GPU)
+    profile = (PROFILE_GPU_FALLBACK if fell_back else
+               {"cpu": PROFILE_CPU, "gpu": PROFILE_GPU, "hibrido": PROFILE_HYBRID}[plan.kind])
     state = PARAMETERS_DISABLED if parameters is None else parameters.state
     record = ExecutionRecord(
-        now(), kind, profile, f"{engine.versions}; leitura {stages.reader.version}", state,
+        now(), kind, profile, f"{engine.versions}; leitura {reader_version}", state,
         len(images), ms_per_image,
-        machine.describe_machine(engine.usable_gpu() if plan.device != CPU else None),
-        plan.threads, plan.workers)
+        machine.describe_machine(engine.usable_gpu() if plan.uses_gpu else None),
+        plan.threads, describe_workers(plan))
     lot.mkdir(parents=True, exist_ok=True)
     progress(len(images), "Gravando a planilha e movendo as fotos…")
     save_control(control_path, rows, record)  # primeiro grava a planilha (E71)
@@ -471,25 +548,21 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
     return RunResult(rows, control_path, kind, feedback, summary, profile, ms_per_image)
 
 
-def _cpu_threads_after_fallback(engine: Engine) -> RunPlan | None:
-    try:
-        return engine.plan("cpu")
-    except InputError:
-        return None
-
-
-def _switch_to_cpu(engine: Engine, cpu_plan: RunPlan | None) -> Stages:
-    """Retorno à CPU: threads da melhor combinação de CPU medida; as fotos simultâneas
-    continuam as do plano da GPU até o fim do lote."""
-    if cpu_plan is not None:
-        torch.set_num_threads(cpu_plan.threads)
-    return engine.stages(CPU)
+def describe_workers(plan: RunPlan) -> str:
+    """Coluna "Fotos simultâneas" da aba Execução."""
+    parts = []
+    if plan.cpu_workers:
+        parts.append(f"{plan.cpu_workers} na CPU")
+    if plan.gpu_workers:
+        parts.append(f"{plan.gpu_workers} na GPU")
+    return " + ".join(parts)
 
 
 def describe_plan(plan: RunPlan) -> str:
     """Texto curto do plano, para o comando e a janela."""
-    where = "GPU" if plan.device == CUDA else "CPU"
-    return f"{where}: {plan.workers} foto(s) ao mesmo tempo, {plan.threads} thread(s) cada"
+    label = {"cpu": "CPU", "gpu": "GPU", "hibrido": "CPU e GPU"}[plan.kind]
+    return (f"{label}: {describe_workers(plan)} ao mesmo tempo, "
+            f"{plan.threads} thread(s) por foto")
 
 
 def load_product_stages(device: str, triage_path: Path, detector_path: Path,

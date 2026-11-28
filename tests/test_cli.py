@@ -26,7 +26,8 @@ def configured(tmp_path, monkeypatch):
                     directory=lambda: tmp_path / "config")
     monkeypatch.setattr(cli, "get_output_dir", lambda: out)
     monkeypatch.setattr(cli, "build_engine", lambda: engine)
-    monkeypatch.setattr(service, "measure", lambda stages, plan, images: 10.0 / plan.workers)
+    monkeypatch.setattr(service, "measure",
+                        lambda cpu, gpu, plan, images: 10.0 / plan.cpu_workers)
     return photos, out
 
 

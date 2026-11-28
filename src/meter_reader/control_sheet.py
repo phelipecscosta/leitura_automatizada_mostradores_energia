@@ -59,8 +59,9 @@ EXECUTION_COLUMNS = (
 )
 _DATETIME_FORMAT = "dd/mm/yyyy hh:mm:ss"
 
-PROFILE_CPU, PROFILE_GPU, PROFILE_GPU_FALLBACK = "CPU", "GPU", "GPU com retorno à CPU"
-PROFILES = (PROFILE_CPU, PROFILE_GPU, PROFILE_GPU_FALLBACK)
+PROFILE_CPU, PROFILE_GPU, PROFILE_HYBRID = "CPU", "GPU", "CPU e GPU"
+PROFILE_GPU_FALLBACK = "GPU com retorno à CPU"
+PROFILES = (PROFILE_CPU, PROFILE_GPU, PROFILE_HYBRID, PROFILE_GPU_FALLBACK)
 PARAMETERS_DISABLED = "desativada"
 _PARAMETERS_RE = re.compile(r"^(desativada|ativa \(.+\))$")
 
@@ -82,14 +83,14 @@ class ExecutionRecord:
 
     timestamp: datetime
     kind: RunKind
-    profile: str  # "CPU", "GPU" ou "GPU com retorno à CPU" (E06; T8.4a)
+    profile: str  # "CPU", "GPU", "CPU e GPU" ou "GPU com retorno à CPU" (E06; T8.4a)
     model_versions: str
     parameters: str  # "desativada" ou "ativa (nome do arquivo)"
     images: int  # imagens lidas neste processamento
     ms_per_image: float  # tempo do processamento das imagens, sem carregar os modelos
     machine: str  # processador, núcleos lógicos e memória (meter_reader.machine)
     threads: int  # threads do PyTorch por foto
-    workers: int = 1  # fotos processadas ao mesmo tempo (calibração P-b, T8.4a)
+    workers: str = "1 na CPU"  # fotos ao mesmo tempo, por dispositivo (P-b, T8.4a)
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILES:
@@ -98,10 +99,11 @@ class ExecutionRecord:
             raise ValueError("A versão dos modelos não pode ficar vazia.")
         if not _PARAMETERS_RE.fullmatch(self.parameters):
             raise ValueError("Estado da validação por Parâmetros fora do padrão.")
-        for value in (self.images, self.threads, self.workers):
+        for value in (self.images, self.threads):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError("Imagens, threads e fotos simultâneas precisam ser inteiros "
-                                 "não negativos.")
+                raise ValueError("Imagens e threads precisam ser inteiros não negativos.")
+        if not isinstance(self.workers, str) or not self.workers:
+            raise ValueError("Fotos simultâneas fora do padrão.")
         if isinstance(self.ms_per_image, bool) or not isinstance(self.ms_per_image, (int, float)) \
                 or self.ms_per_image < 0:
             raise ValueError("O tempo por imagem precisa ser um número não negativo.")
