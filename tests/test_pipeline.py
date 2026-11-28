@@ -248,3 +248,50 @@ def test_reader_rows_receive_the_type(tmp_path) -> None:
                      detector=FakeDetector({"a.jpg": det}))
     assert ambiguous.meter_type is MeterType.CYCLOMETRIC
     assert _one(tmp_path).meter_type is MeterType.DIGITAL
+
+
+# ---------------------------------------------------------------------
+# Registro das detecções para o painel de revisão (T8.2)
+# ---------------------------------------------------------------------
+
+
+def test_records_only_for_photos_past_the_gate(tmp_path) -> None:
+    other = _noise_image(tmp_path / "poste.jpg")
+    blank = _noise_image(tmp_path / "sem_campo.jpg")
+    meter = _noise_image(tmp_path / "medidor.jpg")
+    records = []
+    process_images([other, blank, meter], _batch("poste.jpg", "sem_campo.jpg", "medidor.jpg"),
+                   FakeTriage({"poste.jpg": "outros"}),
+                   FakeDetector({"sem_campo.jpg": detection(passes=False)}), SpyReading(),
+                   records)
+    assert [r.photo for r in records] == ["medidor.jpg"]
+    # Leitor sem read_detailed: só as caixas, a revisar, com o tipo da linha
+    record = records[0]
+    assert record.meter_type == "Digital"
+    assert record.consumption.box == (10.0, 10.0, 40.0, 20.0)
+    assert record.consumption.field_class == "display_digital"
+    assert record.consumption.ok is False and record.consumption.text is None
+
+
+def test_record_of_a_detector_decision_has_no_readings(tmp_path) -> None:
+    records = []
+    img = _noise_image(tmp_path / "a.jpg")
+    process_images([img], _batch("a.jpg"), FakeTriage(meter_type="ciclometrico"),
+                   FakeDetector(), SpyReading(), records)  # tipo divergente
+    assert records[0].meter_type == "Digital" and records[0].consumption.text is None
+
+
+def test_detailed_reader_record_is_used(tmp_path) -> None:
+    from meter_reader.detections import FieldRecord, PhotoRecord
+
+    class DetailedReading(ProvisionalReading):
+        def read_detailed(self, path, row, meter_type, detection):
+            field = FieldRecord(None, None, "10", -0.1, True)
+            return (self.read(path, row, meter_type, detection),
+                    PhotoRecord(path.name, None, field, field))
+
+    records = []
+    img = _noise_image(tmp_path / "a.jpg")
+    process_images([img], _batch("a.jpg"), FakeTriage(), FakeDetector(), DetailedReading(),
+                   records)
+    assert records[0].consumption.text == "10" and records[0].meter_type == "Digital"

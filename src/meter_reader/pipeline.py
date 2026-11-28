@@ -21,6 +21,7 @@ from typing import Protocol
 
 from meter_reader.contracts import (REJECTION_NO_FIELD, ControlRow, ExtractionBatch,
                                     ExtractionRow, PairingResult, Reason, Status, meter_type_of)
+from meter_reader.detections import PhotoRecord, empty_field
 from meter_reader.detector import DetectionResult
 from meter_reader.integrity import check_integrity
 from meter_reader.pairing import index_by_photo
@@ -86,8 +87,13 @@ def detector_decision(name: str, detection: DetectionResult, meter_type: str) ->
 
 
 def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: TriageStage,
-                  detector: DetectorStage, reader: ReaderStage) -> ControlRow:
-    """Decide a linha da planilha de uma imagem."""
+                  detector: DetectorStage, reader: ReaderStage,
+                  records: list[PhotoRecord] | None = None) -> ControlRow:
+    """Decide a linha da planilha de uma imagem.
+
+    Com `records`, acrescenta o registro da foto para o painel de revisão (T8.2) quando
+    ela passa da segunda porta. Um leitor com `read_detailed` entrega as leituras e os
+    selos; sem ele (leitores falsos), o registro só tem as caixas, a revisar."""
     path = Path(path)
     name = path.name
 
@@ -105,13 +111,35 @@ def process_image(path: Path, index: Mapping[str, ExtractionRow], triage: Triage
 
     detection = detector.predict(path)           # itens 10 a 12
     decided = detector_decision(name, detection, result.meter_type)
+    record = None
     if decided is not None:
-        return _typed(decided, detection, result.meter_type)
+        out = decided
+    else:
+        if hasattr(reader, "read_detailed"):                            # itens 11, 13 e 14
+            out, record = reader.read_detailed(path, pairing.row, result.meter_type, detection)
+        else:
+            out = reader.read(path, pairing.row, result.meter_type, detection)
+        if out.photo_name != name:
+            raise ValueError("O estágio de leitura devolveu a linha de outra foto.")
+    out = _typed(out, detection, result.meter_type)
+    if records is not None and detection.passes_gate:
+        record = record or _boxes_only(name, detection)
+        records.append(replace(record, meter_type=None if out.meter_type is None
+                               else str(out.meter_type)))
+    return out
 
-    out = reader.read(path, pairing.row, result.meter_type, detection)  # itens 11, 13 e 14
-    if out.photo_name != name:
-        raise ValueError("O estágio de leitura devolveu a linha de outra foto.")
-    return _typed(out, detection, result.meter_type)
+
+def _boxes_only(name: str, detection: DetectionResult) -> PhotoRecord:
+    """Registro de uma foto que o leitor não leu: só as caixas escolhidas, a revisar."""
+    fields = detection.fields
+    family = None if fields is None else fields.family
+    display_class = {"digital": "display_digital",
+                     "ciclometrico": "display_ciclometrico"}.get(family)
+    consumption = None if fields is None else fields.consumption
+    serial = None if fields is None else fields.serial
+    return PhotoRecord(name, None,
+                       empty_field(consumption, display_class if consumption is not None else None),
+                       empty_field(serial, "numero_serie" if serial is not None else None))
 
 
 def _typed(row: ControlRow, detection: DetectionResult, triage_type: str) -> ControlRow:
@@ -123,7 +151,8 @@ def _typed(row: ControlRow, detection: DetectionResult, triage_type: str) -> Con
 
 
 def process_images(paths: Iterable[Path], batch: ExtractionBatch, triage: TriageStage,
-                   detector: DetectorStage, reader: ReaderStage) -> list[ControlRow]:
-    """Decide as linhas de todas as imagens, na ordem recebida."""
+                   detector: DetectorStage, reader: ReaderStage,
+                   records: list[PhotoRecord] | None = None) -> list[ControlRow]:
+    """Decide as linhas de todas as imagens, na ordem recebida (e os registros, se pedidos)."""
     index = index_by_photo(batch)
-    return [process_image(p, index, triage, detector, reader) for p in paths]
+    return [process_image(p, index, triage, detector, reader, records) for p in paths]

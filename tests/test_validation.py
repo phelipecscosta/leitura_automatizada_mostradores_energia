@@ -143,3 +143,24 @@ def test_funcao_exige_todas_as_classes():
     from meter_reader.validation import function_decision
     with pytest.raises(ValueError):
         function_decision({"03": 1.0}, T)
+
+
+# ---------------------------------------------------------------------
+# Selos por campo para o painel de revisão (T8.2)
+# ---------------------------------------------------------------------
+
+from meter_reader.validation import field_flags  # noqa: E402
+
+
+def test_field_flags_mark_each_field_independently() -> None:
+    from meter_reader.contracts import ExtractionRow
+    from meter_reader.validation import FieldReading
+    row = ExtractionRow(("A123",), 12345, None, "a.jpg")
+    ok = field_flags(row, "ciclometrico", FieldReading("12346", -0.1),
+                     FieldReading("A123", -0.1), None, -1.6)
+    assert (ok.consumption, ok.serial, ok.function) == (True, True, None)  # transição B10-b
+    bad = field_flags(row, "digital", FieldReading("12346", -0.1), None, None, -1.6)
+    assert (bad.consumption, bad.serial) == (False, False)
+    low = field_flags(row, "digital", FieldReading("12345", -5.0), FieldReading("ZZ", -0.1),
+                      None, -1.6)
+    assert (low.consumption, low.serial) == (False, False)  # faixa muito baixa

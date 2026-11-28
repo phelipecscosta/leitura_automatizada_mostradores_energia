@@ -20,6 +20,10 @@ from meter_reader.contracts import DESTINATION_FOLDERS, ControlRow
 
 _ERROR_NOT_SAME_DEVICE = 17  # código do Windows para mover entre discos
 
+# Pasta de apoio do software dentro do lote (G-a′, ET8): detecções, cópia do
+# BaseExtracao (A-a) e rascunho da revisão (T-b′). Não é pasta de destino de fotos.
+SYSTEM_FOLDER = "Arquivos do sistema"
+
 
 def lot_dir(output_root: Path | str, batch_date: date) -> Path:
     """Pasta do lote dentro da raiz: <raiz>/DDMMAAAA."""
@@ -30,6 +34,32 @@ def destination_dirs(lot: Path | str) -> list[Path]:
     """Todas as pastas de destino do lote, na ordem da spec 2.3."""
     return [Path(lot).joinpath(*parts) for parts in DESTINATION_FOLDERS.values()
             if parts is not None]
+
+
+def system_dir(lot: Path | str) -> Path:
+    """Pasta "Arquivos do sistema" do lote."""
+    return Path(lot) / SYSTEM_FOLDER
+
+
+def copy_extraction(base_path: Path | str, lot: Path | str) -> Path:
+    """Copia o BaseExtracao para a pasta do sistema do lote (A-a), substituindo a cópia
+    anterior. Devolve o caminho da cópia.
+
+    [Dados sensíveis] A cópia tem os nomes das fotos e os valores do cliente: fica só
+    na pasta de saída.
+    """
+    base_path = Path(base_path)
+    target = system_dir(lot) / base_path.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists() and target.samefile(base_path):
+        return target  # o utilizador escolheu a própria cópia
+    tmp = target.with_name(f"~tmp_{target.name}")
+    try:
+        shutil.copy2(base_path, tmp)
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
 
 
 def create_structure(lot: Path | str) -> None:

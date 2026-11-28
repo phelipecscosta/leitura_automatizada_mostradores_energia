@@ -96,6 +96,28 @@ def _very_low(display: FieldReading | None, log_low: float) -> bool:
         or display.log_conf < log_low
 
 
+@dataclass(frozen=True)
+class FieldFlags:
+    """Selo de cada campo para o painel de revisão (ET8): True é Aprovado, False é
+    Revisar. Ao contrário da planilha, que guarda só o primeiro motivo, cada validador
+    marca o seu campo. `function` é None quando não se aplica (ciclométrico)."""
+
+    consumption: bool
+    serial: bool
+    function: bool | None
+
+
+def field_flags(row: ExtractionRow, family: str | None, display: FieldReading | None,
+                serial: FieldReading | None, function: FunctionDecision | None,
+                log_low: float) -> FieldFlags:
+    """Mesmas regras de `decide`: consumo fora da faixa muito baixa e igual ao CSV (13.2);
+    número de série lido igual ao esperado (13.1); função aceita (13.3)."""
+    consumption = not _very_low(display, log_low) and reading_matches(display.text, row.reading,
+                                                                      family)
+    serial_ok = serial is not None and serial.text == row.expected_meter_number
+    return FieldFlags(consumption, serial_ok, None if function is None else function.accepted)
+
+
 def decide(name: str, row: ExtractionRow, family: str | None, display: FieldReading | None,
            serial: FieldReading | None, function: FunctionDecision | None,
            log_low: float, serial_log_low: float | None = None) -> ControlRow:

@@ -124,3 +124,35 @@ def test_stale_list_written_and_removed(tmp_path) -> None:
     # Sem cópias no processamento seguinte: a lista anterior é apagada
     assert folders.write_stale_list(lot, [], date(2026, 5, 20)) is None
     assert not target.exists()
+
+
+# ---------------------------------------------------------------------
+# Arquivos do sistema (G-a′ e A-a, ET8)
+# ---------------------------------------------------------------------
+
+
+def test_system_dir_is_not_a_destination(tmp_path) -> None:
+    lot = tmp_path / "20052026"
+    assert folders.system_dir(lot) == lot / "Arquivos do sistema"
+    assert folders.system_dir(lot) not in folders.destination_dirs(lot)
+
+
+def test_copy_extraction_creates_and_replaces(tmp_path) -> None:
+    base = tmp_path / "BaseExtracao_20052026_Dia.csv"
+    base.write_text("primeira", encoding="utf-8")
+    lot = tmp_path / "20052026"
+    copy = folders.copy_extraction(base, lot)
+    assert copy == lot / "Arquivos do sistema" / base.name
+    base.write_text("segunda", encoding="utf-8")
+    folders.copy_extraction(base, lot)  # complementar: substitui a cópia
+    assert copy.read_text(encoding="utf-8") == "segunda"
+    assert base.exists()  # o original nunca sai do lugar
+    assert sorted(p.name for p in copy.parent.iterdir()) == [base.name]
+
+
+def test_copy_extraction_accepts_its_own_copy(tmp_path) -> None:
+    base = tmp_path / "BaseExtracao_20052026_Dia.csv"
+    base.write_text("x", encoding="utf-8")
+    lot = tmp_path / "20052026"
+    copy = folders.copy_extraction(base, lot)
+    assert folders.copy_extraction(copy, lot) == copy and copy.read_text(encoding="utf-8") == "x"

@@ -4,7 +4,8 @@
 
 Sequência: lê e valida o BaseExtracao inteiro -> confere a pasta das fotos e
 o lote -> carrega a triagem, o detector e o leitor -> decide a linha de cada imagem -> grava a
-planilha -> move as imagens -> lista as cópias antigas -> exibe o resumo.
+planilha -> grava as detecções e a cópia do BaseExtracao em "Arquivos do sistema" (ET8) ->
+move as imagens -> lista as cópias antigas -> exibe o resumo.
 A planilha é gravada antes da movimentação: se mover falhar no meio, as fotos
 que ficaram na origem são refeitas com --complementar.
 
@@ -31,6 +32,7 @@ from meter_reader.config import (ConfigError, get_detector_artifact, get_output_
 from meter_reader.contracts import ControlRow
 from meter_reader.control_sheet import (PARAMETERS_DISABLED, ControlFileError, ExecutionRecord,
                                         RunKind, control_file_name, save_control)
+from meter_reader.detections import DetectionsFileError, detections_file_name, save_detections
 from meter_reader.extraction import ExtractionFileError, read_extraction
 from meter_reader.feedback import Summary, format_feedback
 from meter_reader.machine import describe_machine
@@ -119,7 +121,8 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
     reader = reader_factory()
     triage, detector = triage_factory(), detector_factory()
     start = time.perf_counter()  # mede só o processamento das imagens (E115)
-    rows = process_images(images, batch, triage, detector, reader)
+    records = []
+    rows = process_images(images, batch, triage, detector, reader, records)
     ms_per_image = 1000 * (time.perf_counter() - start) / len(images)
 
     kind = RunKind.COMPLEMENTARY if exists else RunKind.FULL
@@ -131,6 +134,11 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
     lot.mkdir(parents=True, exist_ok=True)
     save_control(control_path, rows, record)  # primeiro grava a planilha
     try:
+        # Depois, o apoio do painel de revisão (G-a′, A-a) e só então a movimentação
+        system = folders.system_dir(lot)
+        save_detections(system / detections_file_name(batch.batch_date), records,
+                        [p.name for p in images])
+        folders.copy_extraction(base_path, lot)
         folders.move_images(source, rows, lot)  # depois move
     except OSError as exc:
         raise InputError("A planilha foi gravada, mas a movimentação das imagens parou no "
@@ -183,8 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     except AlreadyProcessedError as exc:
         print(exc, file=sys.stderr)
         return EXIT_ALREADY_PROCESSED
-    except (ConfigError, ExtractionFileError, ControlFileError, TriageArtifactError,
-            DetectorArtifactError, ReaderArtifactError, InputError) as exc:
+    except (ConfigError, ExtractionFileError, ControlFileError, DetectionsFileError,
+            TriageArtifactError, DetectorArtifactError, ReaderArtifactError, InputError) as exc:
         print(f"Erro: {exc}", file=sys.stderr)
         return EXIT_INPUT
     elapsed = time.perf_counter() - start

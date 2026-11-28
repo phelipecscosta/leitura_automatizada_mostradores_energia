@@ -13,6 +13,7 @@ from meter_reader import cli
 from meter_reader.config import DATA_DIR_VAR
 from meter_reader.contracts import TRIAGE_REJECTIONS
 from meter_reader.control_sheet import RunKind, read_control
+from meter_reader.detections import load_detections
 from meter_reader.extraction import ExtractionFileError
 from meter_reader.pipeline import ProvisionalReading
 from meter_reader.triage import TriageResult
@@ -102,6 +103,12 @@ def test_full_run_moves_saves_and_reports(env) -> None:
     assert executions[0].ms_per_image >= 0 and "núcleos lógicos" in executions[0].machine
     assert "gerada" in result.feedback and "Leitura: provisória" in result.feedback
     assert "medidor1" not in result.feedback
+    # Arquivos do sistema (G-a′, A-a): cópia do BaseExtracao e detecções das fotos que
+    # passaram da porta
+    system = lot / "Arquivos do sistema"
+    assert (system / BASE_NAME).read_bytes() == (photos / BASE_NAME).read_bytes()
+    records = load_detections(system / "Deteccoes_20052026.json")
+    assert sorted(records) == ["medidor1.jpg", "medidor2.JPG"]
 
 
 def test_second_run_without_complementary_is_refused(env) -> None:

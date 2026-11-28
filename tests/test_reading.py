@@ -111,3 +111,37 @@ def test_numero_divergente_com_confianca_segue_divergente(tmp_path):
     model = FakeModel(serial="ZZ99", serial_conf=math.log(0.5))
     out = ArtifactReader(model, "v").read(_photo(tmp_path), ROW, "digital", _detection("digital"))
     assert out.reason is Reason.METER_NUMBER_MISMATCH
+
+
+# ---------------------------------------------------------------------
+# Registro detalhado para o painel de revisão (T8.2)
+# ---------------------------------------------------------------------
+
+
+def test_detailed_record_of_an_approved_digital(tmp_path):
+    row, record = ArtifactReader(FakeModel(), "v").read_detailed(
+        _photo(tmp_path), ROW, "digital", _detection("digital"))
+    assert row.status is Status.APPROVED and record.photo == "a.jpg"
+    assert (record.consumption.text, record.consumption.ok) == ("12345", True)
+    assert record.consumption.field_class == "display_digital"
+    assert record.consumption.box == (10.0, 10.0, 60.0, 30.0)
+    assert (record.serial.text, record.serial.ok) == ("A123", True)
+    assert (record.function_class, record.function_ok) == ("03", True)
+    assert record.function_p_consumption == 1.0
+
+
+def test_detailed_record_marks_each_failing_field(tmp_path):
+    # Função errada e número divergente: os dois campos a revisar; o consumo confere
+    model = FakeModel(serial="ZZ99", code="103", serial_conf=math.log(0.5))
+    row, record = ArtifactReader(model, "v").read_detailed(
+        _photo(tmp_path), ROW, "digital", _detection("digital"))
+    assert row.reason is Reason.METER_NUMBER_MISMATCH  # a planilha guarda só o primeiro
+    assert (record.consumption.ok, record.serial.ok, record.function_ok) == (True, False, False)
+    assert record.function_class == "103"
+
+
+def test_detailed_record_without_serial_box(tmp_path):
+    _, record = ArtifactReader(FakeModel(), "v").read_detailed(
+        _photo(tmp_path), ROW, "ciclometrico", _detection("ciclometrico", serial=None))
+    assert record.serial == record.serial.__class__(None, None, None, None, False)
+    assert record.function_ok is None and record.function_class is None
