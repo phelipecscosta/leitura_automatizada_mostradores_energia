@@ -21,6 +21,7 @@ import os
 import tempfile
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
+import hashlib
 from datetime import date
 from pathlib import Path
 
@@ -53,6 +54,7 @@ class PhotoRecord:
     function_class: str | None = None          # classe mais provável da cabeça (digital)
     function_p_consumption: float | None = None  # P(vazio) + P(03) + P(003)
     function_ok: bool | None = None            # None: não se aplica (ciclométrico)
+    sha256: str | None = None  # impressão digital da foto no processamento (H-b, T8.5b)
 
 
 def empty_field(box=None, field_class: str | None = None) -> FieldRecord:
@@ -65,6 +67,11 @@ def as_box(box) -> tuple[float, float, float, float] | None:
     if box is None:
         return None
     return tuple(round(float(v), 1) for v in box)
+
+
+def fingerprint(path: Path | str) -> str:
+    """SHA-256 do arquivo da foto (H-b): mostra se ela mudou depois do processamento."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def detections_file_name(batch_date: date) -> str:
@@ -80,7 +87,8 @@ def _field_from(data: dict) -> FieldRecord:
 def _record_from(data: dict) -> PhotoRecord:
     return PhotoRecord(data["photo"], data["meter_type"], _field_from(data["consumption"]),
                        _field_from(data["serial"]), data["function_class"],
-                       data["function_p_consumption"], data["function_ok"])
+                       data["function_p_consumption"], data["function_ok"],
+                       data.get("sha256"))  # ausente nos lotes anteriores à T8.5b
 
 
 def load_detections(path: Path | str) -> dict[str, PhotoRecord]:

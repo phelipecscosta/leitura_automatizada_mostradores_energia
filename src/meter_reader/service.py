@@ -30,7 +30,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -39,13 +39,14 @@ import numpy as np
 import torch
 from PIL import Image
 
-from meter_reader import folders, machine
+from meter_reader import folders, history, machine
 from meter_reader.config import inside_data_dir
 from meter_reader.contracts import ControlRow
 from meter_reader.control_sheet import (PARAMETERS_DISABLED, PROFILE_CPU, PROFILE_GPU,
                                         PROFILE_GPU_FALLBACK, PROFILE_HYBRID, ExecutionRecord,
                                         RunKind, control_file_name, save_control)
-from meter_reader.detections import PhotoRecord, detections_file_name, save_detections
+from meter_reader.detections import (PhotoRecord, detections_file_name, fingerprint,
+                                     save_detections)
 from meter_reader.extraction import read_extraction
 from meter_reader.feedback import Summary, format_feedback
 from meter_reader.pairing import index_by_photo
@@ -446,7 +447,10 @@ def process_lot(images: list[Path], batch, plan: RunPlan, cpu: Stages | None,
     def work(stages: Stages, i: int):
         records: list[PhotoRecord] = []
         row = process_image(images[i], index, *stages, records, parameters)
-        return row, (records[0] if records else None)
+        if not records:
+            return row, None
+        # Impressão digital da foto como ela foi lida (H-b)
+        return row, replace(records[0], sha256=fingerprint(images[i]))
 
     def finished(i: int) -> None:
         n = next(done)
@@ -532,6 +536,11 @@ def analyze(photos_dir: Path | str, base_path: Path | str, *, complementary: boo
         save_detections(system / detections_file_name(batch.batch_date), records,
                         [p.name for p in images])
         folders.copy_extraction(base_path, lot)
+        try:  # a aba Execução já registra o processamento; o histórico não o bloqueia
+            history.append(history.history_path(lot, batch.batch_date), [history.event_line(
+                history.PROCESSING, f"{kind.value}: {len(images)} imagens; perfil {profile}")])
+        except history.HistoryLockedError:
+            pass
         folders.move_images(source, rows, lot)
     except OSError as exc:
         raise InputError("A planilha foi gravada, mas a movimentação das imagens parou no "

@@ -224,18 +224,57 @@ class Api:
     # ------------------------------------------------------------------
 
     def review_open(self) -> dict:
-        """Monta a fila de pendências de todos os lotes (spec 2.4, ação 2.3)."""
+        """Monta a fila de pendências de todos os lotes (spec 2.4, ação 2.3) e conta o que
+        há no rascunho de uma revisão anterior não salva (T-b′)."""
         try:
             self._queue, warnings = review.pending_queue(self._output())
         except ConfigError as exc:
-            return {"count": 0, "warnings": [str(exc)]}
-        return {"count": len(self._queue), "warnings": warnings}
+            return {"count": 0, "warnings": [str(exc)], "draft": 0}
+        return {"count": len(self._queue), "warnings": warnings,
+                "draft": len(review.load_entries(self._queue))}
 
     def review_item(self, index: int, mode: str = "original") -> dict | None:
         """Imagens e campos da foto `index` da fila, com o realce `mode`."""
         if not 0 <= index < len(self._queue) or mode not in review.ENHANCEMENTS:
             return None
         return review.item_view(self._queue[index], mode)
+
+    def review_draft(self) -> dict:
+        """Conferências do rascunho, pela posição na fila (para continuar de onde parou)."""
+        entries = review.load_entries(self._queue)
+        return {str(i): {"consumption": e.consumption, "serial": e.serial,
+                         "notConsumption": e.not_consumption, "confirmed": e.confirmed}
+                for i, e in entries.items()}
+
+    def review_discard(self) -> None:
+        """Descarta o rascunho da revisão anterior."""
+        review.discard_drafts(self._queue)
+
+    def review_save_entry(self, index: int, consumption: str, serial: str,
+                          not_consumption: bool, confirmed: bool) -> dict:
+        """Grava a foto no rascunho. Com `confirmed`, confere antes os campos (Próxima)."""
+        if not 0 <= index < len(self._queue):
+            return {"ok": False, "problems": ["Foto fora da fila."]}
+        entry = review.Entry(consumption, serial.upper(), bool(not_consumption), False)
+        problems = entry.problems() if confirmed else []
+        if not problems:
+            entry = review.Entry(entry.consumption, entry.serial, entry.not_consumption,
+                                 bool(confirmed))
+        review.save_entry(self._queue[index], entry)
+        return {"ok": not problems, "problems": problems}
+
+    def review_commit(self) -> dict:
+        """Salvar e encerrar: grava as planilhas, o histórico e move as fotos aprovadas.
+        Com a planilha ou o histórico aberto, devolve "locked" e nada daquele lote muda."""
+        entries = review.load_entries(self._queue)
+        try:
+            totals = review.commit(self._queue, entries)
+        except review.ReviewLockedError as exc:
+            return {"status": "locked", "file": exc.file_name}
+        except (ControlFileError, OSError):
+            return {"status": "error",
+                    "message": "Não foi possível gravar. O rascunho foi mantido."}
+        return {"status": "ok", **totals}
 
 
 def run(api: Api, debug: bool = False) -> None:

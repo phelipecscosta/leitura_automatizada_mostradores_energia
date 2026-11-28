@@ -139,9 +139,14 @@
                font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
   .tag { font-size: 12px; font-style: italic; font-weight: 600; white-space: nowrap; }
   .tag.ok { color: var(--color-primary); } .tag.bad { color: var(--color-error); }
+  .tag.done { color: var(--color-secondary); }
   .reason { display: flex; align-items: center; gap: var(--space-2); }
   .reason .text { flex: 1; font-weight: 600; }
   .bottom { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
+  .spinner { width: 32px; height: 32px; border-radius: 50%; margin: var(--space-3) auto;
+             border: 4px solid var(--color-border); border-top-color: var(--color-primary);
+             animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--color-border);
         border-radius: 6px; padding: 1px 6px; background: var(--color-background-soft); }
 </style>
@@ -190,6 +195,8 @@
       <div><b>Foto:</b> <span id="p-photo"></span> <span class="muted" id="p-lot"></span></div>
       <div><b>Fila:</b> <span id="p-queue"></span></div>
       <div><b>Tipo detectado:</b> <span id="p-type"></span></div>
+      <div id="p-altered" class="error hidden"><b>Arquivo alterado após o processamento.</b>
+        A foto não é a mesma que o software leu.</div>
     </div>
     <div id="p-viewer" class="viewer"><div class="stage"><img alt="Foto em revisão"></div></div>
     <div class="tools">
@@ -224,7 +231,7 @@
       <div id="p-serial-annotated" class="annotated"></div>
     </div>
     <div class="bottom">
-      <button id="p-next" class="primary">Próxima</button>
+      <button id="p-next" class="primary" title="Registra a conferência desta foto e segue para a próxima">Validar</button>
       <button id="p-save" class="secondary">Salvar e encerrar</button>
       <button id="p-help" class="secondary small">Ajuda</button>
     </div>
@@ -236,6 +243,7 @@
     <h2 id="dialog-title"></h2>
     <p id="dialog-text"></p>
     <ul id="dialog-list" class="hidden"></ul>
+    <div id="dialog-spinner" class="spinner hidden" aria-hidden="true"></div>
     <div id="dialog-buttons" class="row"></div>
   </div>
 </div>
@@ -249,8 +257,10 @@
   // ------------------------------------------------------------------
   // Janela de diálogo: devolve o valor do botão escolhido (Esc devolve null)
   // ------------------------------------------------------------------
-  function dialog({ title, text = "", list = null, buttons }) {
+  let dismissDialog = () => {};  // fecha a janela de diálogo aberta, por código
+  function dialog({ title, text = "", list = null, buttons, spinner = false }) {
     return new Promise((resolve) => {
+      $("dialog-spinner").classList.toggle("hidden", !spinner);
       $("dialog-title").textContent = title;
       $("dialog-text").textContent = text;
       $("dialog-list").replaceChildren(...(list || []).map((item) => {
@@ -262,11 +272,13 @@
       const close = (value) => {
         $("overlay").classList.add("hidden");
         document.removeEventListener("keydown", onKey);
+        dismissDialog = () => {};
         resolve(value);
       };
       const onKey = (e) => {
+        if (!buttons.length) return;  // janela de espera: só o código a fecha
         if (e.key === "Escape") close(null);
-        if (e.key === "Enter") close(buttons[0].value);
+        if (e.key === "Enter") { e.preventDefault(); close(buttons[0].value); }
       };
       $("dialog-buttons").replaceChildren(...buttons.map((b, i) => {
         const el = document.createElement("button");
@@ -275,9 +287,10 @@
         el.addEventListener("click", () => close(b.value));
         return el;
       }));
+      dismissDialog = close;
       document.addEventListener("keydown", onKey);
       $("overlay").classList.remove("hidden");
-      $("dialog-buttons").firstChild.focus();
+      if ($("dialog-buttons").firstChild) $("dialog-buttons").firstChild.focus();
     });
   }
   const notice = (title, text) => dialog({ title, text, buttons: [{ label: "Ok", value: true }] });
@@ -532,17 +545,30 @@
   bindGrouped($("p-serial"), false, groupMeter);
 
   // ------------------------------------------------------------------
-  // Fila e estado do painel (a gravação no rascunho e na planilha vem na T8.5b)
+  // Fila, rascunho e conferência (T8.5b). Cada mudança vai para o rascunho; só o
+  // "Salvar e encerrar" grava a planilha e move as fotos (pedido do autor)
   // ------------------------------------------------------------------
   const MODES = ["original", "autocontraste", "clahe", "negativo"];
-  let queue = { count: 0 }, index = 0, mode = 0, view = null, confirmed = 0;
-  const edits = {};  // por posição na fila: consumo, número e "não é consumo"
+  let queue = { count: 0 }, index = 0, mode = 0, view = null;
+  let edits = {};  // por posição na fila: consumo, número, "não é consumo" e conferida
+  const confirmedCount = () => Object.values(edits).filter((e) => e.confirmed).length;
 
   async function openPanel() {
     queue = await refreshPending();
     if (!queue.count) { await notice("Verificação manual", "Não há fotos pendentes de verificação."); return; }
-    index = 0; mode = 0; confirmed = 0;
-    for (const k of Object.keys(edits)) delete edits[k];
+    edits = {};
+    if (queue.draft) {
+      const go = await dialog({ title: "Revisão não salva",
+        text: `Há conferências de ${queue.draft} foto(s) que ainda não foram gravadas na planilha. Deseja continuar de onde parou?`,
+        buttons: [{ label: "Continuar de onde parou", value: true },
+                  { label: "Descartar e começar de novo", value: false }] });
+      if (go === null) return;
+      if (go) edits = await api().review_draft(); else await api().review_discard();
+    }
+    const firstOpen = Array.from({ length: queue.count }, (_, i) => i)
+      .find((i) => !(edits[i] && edits[i].confirmed));
+    index = firstOpen === undefined ? 0 : firstOpen;
+    mode = 0;
     $("panel").classList.remove("hidden");
     await loadItem();
   }
@@ -552,15 +578,17 @@
     if (!view) return;
     $("p-photo").textContent = view.photo;
     $("p-lot").textContent = `(lote ${view.lot})`;
-    $("p-queue").textContent = `${confirmed} de ${queue.count}`;
+    showQueue();
     $("p-type").textContent = view.meter_type;
+    $("p-altered").classList.toggle("hidden", view.altered !== true);
     $("p-mode").textContent = view.mode_label;
     $("p-reason").textContent = view.reason;
     photoViewer.show(view.image, view.frames, keepView);
     cropC.show(view.crop_consumption, [], keepView);
     cropS.show(view.crop_serial, [], keepView);
     if (keepView) return;
-    const e = edits[index] || { consumption: view.consumption, serial: view.serial, notConsumption: false };
+    const e = edits[index] || { consumption: view.consumption, serial: view.serial,
+                                notConsumption: false, confirmed: false };
     edits[index] = e;
     $("p-function").textContent = view.digital ? (view.function || "não lida") : "não se aplica";
     $("p-not-consumption").classList.toggle("hidden", !view.digital);
@@ -568,8 +596,7 @@
     $("p-serial").value = groupMeter(rawOf(e.serial, false));
     $("p-consumption-annotated").textContent = groupReading(view.consumption_annotated);
     $("p-serial-annotated").textContent = groupMeter(view.serial_annotated);
-    setTag("p-consumption-tag", view.consumption_ok);
-    setTag("p-serial-tag", view.serial_ok);
+    showTags();
     applyNotConsumption(e.notConsumption);
     // A caixa a revisar já começa ativa; com as duas, a do consumo (pedido do autor)
     if (!view.consumption_ok && !e.notConsumption) $("p-consumption").focus();
@@ -577,20 +604,48 @@
     else $("p-next").focus();
   }
 
-  function setTag(id, ok) {
-    $(id).textContent = ok ? "Aprovado" : "Revisar";
-    $(id).className = "tag " + (ok ? "ok" : "bad");
+  // Fila: a posição da foto na pilha, e quantas já foram validadas
+  function showQueue() {
+    $("p-queue").textContent = `${index + 1} de ${queue.count} · ${confirmedCount()} validada(s)`;
+  }
+  // Selos: "Revisado" (azul) substitui "Revisar" quando a foto foi validada
+  function setTag(id, ok, changed) {
+    // Revisado: a foto foi validada e o campo precisava de conferência ou foi modificado
+    const done = !!(edits[index] && edits[index].confirmed) && (!ok || changed);
+    $(id).textContent = done ? "Revisado" : ok ? "Aprovado" : "Revisar";
+    $(id).className = "tag " + (done ? "done" : ok ? "ok" : "bad");
+  }
+  function showTags() {
+    const e = edits[index] || {};
+    const differs = (value, detected, digitsOnly) =>
+      value !== undefined && value !== rawOf(String(detected || ""), digitsOnly);
+    setTag("p-consumption-tag", view.consumption_ok && !e.notConsumption,
+           !!e.notConsumption || differs(e.consumption, view.consumption, true));
+    setTag("p-serial-tag", view.serial_ok, differs(e.serial, view.serial, false));
   }
   function applyNotConsumption(on) {
     $("p-consumption").disabled = on;
     $("p-not-consumption").textContent = on ? "Desfazer: a função é consumo" : "Função da imagem não é consumo";
-    if (on) { $("p-consumption").value = ""; setTag("p-consumption-tag", false); }
+    if (on) $("p-consumption").value = "";
+    if (view) showTags();
+  }
+  function currentEntry() {
+    const before = edits[index] || {};
+    return { consumption: rawOf($("p-consumption").value, true),
+             serial: rawOf($("p-serial").value, false),
+             notConsumption: $("p-consumption").disabled, confirmed: !!before.confirmed };
   }
   function saveEdits() {
     if (!view) return;
-    edits[index] = { consumption: rawOf($("p-consumption").value, true),
-                     serial: rawOf($("p-serial").value, false),
-                     notConsumption: $("p-consumption").disabled };
+    edits[index] = currentEntry();
+  }
+  async function persist(confirmed) {
+    // Grava no rascunho; com confirmed, a Api confere os campos antes (Validar)
+    const e = currentEntry();
+    const r = await api().review_save_entry(index, e.consumption, e.serial, e.notConsumption,
+                                            confirmed || e.confirmed);
+    if (r.ok) edits[index] = { ...e, confirmed: confirmed || e.confirmed };
+    return r;
   }
 
   $("p-not-consumption").addEventListener("click", () => {
@@ -601,7 +656,7 @@
   });
 
   async function go(delta) {
-    saveEdits();
+    await persist(false);  // ao voltar ou avançar, o que já foi feito fica no rascunho
     const next = index + delta;
     if (next < 0 || next >= queue.count) return;
     index = next;
@@ -610,14 +665,20 @@
   $("p-back").addEventListener("click", () => go(-1));
   $("p-forward").addEventListener("click", () => go(1));
   $("p-next").addEventListener("click", async () => {
-    saveEdits();
-    confirmed += 1;  // T8.5b: grava no rascunho e marca a foto como conferida
-    if (index + 1 >= queue.count) {
-      $("p-queue").textContent = `${confirmed} de ${queue.count}`;
-      await notice("Verificação manual", "Todas as imagens pendentes foram revisadas.");
+    const r = await persist(true);
+    if (!r.ok) { await dialog({ title: "Confira os campos", list: r.problems,
+                                buttons: [{ label: "Ok", value: true }] }); return; }
+    showQueue();
+    showTags();
+    if (confirmedCount() >= queue.count) {
+      const choice = await dialog({ title: "Verificação manual",
+        text: "Todas as imagens pendentes foram revisadas.",
+        buttons: [{ label: "Salvar e encerrar", value: "save" },
+                  { label: "Continuar revisando", value: "stay" }] });
+      if (choice === "save") await savePanel();
       return;
     }
-    await go(1);
+    if (index + 1 < queue.count) { index += 1; await loadItem(); }
   });
 
   function setFrames(on) {
@@ -635,24 +696,77 @@
   $("p-reset").addEventListener("click", resetImage);
 
   async function closePanel() {
+    await persist(false);
     const choice = await dialog({ title: "Sair da verificação",
       text: "Deseja salvar as conferências feitas?",
       buttons: [{ label: "Salvar e encerrar", value: "save" },
                 { label: "Sair sem salvar (modificações não serão salvas)", value: "quit" },
                 { label: "Continuar revisando", value: "stay" }] });
     if (choice === "save") return savePanel();
-    if (choice === "quit") { $("panel").classList.add("hidden"); refreshPending(); }
+    if (choice === "quit") {
+      await api().review_discard();
+      $("panel").classList.add("hidden");
+      refreshPending();
+    }
   }
+
   async function savePanel() {
-    await notice("Salvar e encerrar", "A gravação na planilha e a movimentação das fotos entram no próximo bloco (T8.5b).");
+    await persist(false);
+    const n = confirmedCount();
+    if (!n) { await notice("Salvar e encerrar", "Nenhuma foto foi validada. Clique em Validar em cada foto conferida."); return; }
+    const sure = await dialog({ title: "Salvar e encerrar",
+      text: `As conferências de ${n} foto(s) serão gravadas de forma permanente na planilha de controle, e as fotos aprovadas serão movidas para Aprovadas. Deseja confirmar?`,
+      buttons: [{ label: "Sim", value: true }, { label: "Não", value: false }] });
+    if (!sure) return;
+    const result = await commitWithWait();
+    if (!result) return;  // cancelado durante a espera: o rascunho continua
+    $("panel").classList.add("hidden");
+    await refreshPending();
+    await notice("Gravação concluída",
+      `${result.approved} foto(s) aprovada(s) e movida(s) para Aprovadas` +
+      (result.not_consumption ? `; ${result.not_consumption} marcada(s) como função que não é consumo` : "") +
+      (result.missing ? `; ${result.missing} não estava(m) mais em Verificar` : "") + ".");
+  }
+
+  // Grava; se a planilha estiver aberta no Excel, pede para fechar e tenta de novo a
+  // cada 2 s (interpretação 7), até gravar ou o utilizador cancelar
+  function commitWithWait() {
+    return new Promise((resolve) => {
+      let stop = false, timer = null, lockedShown = false;
+      const finish = (value) => { stop = true; clearTimeout(timer); dismissDialog("done"); resolve(value); };
+      const attempt = async () => {
+        if (stop) return;
+        const r = await api().review_commit();
+        if (stop) return;
+        if (r.status === "locked") {
+          if (!lockedShown) {
+            lockedShown = true;
+            dismissDialog("done");
+            dialog({ title: "Gravando…", spinner: true,
+                     text: `Arquivo ${r.file} está aberto. Feche-o para a gravação ser processada.`,
+                     buttons: [{ label: "Cancelar", value: "cancel" }] })
+              .then((v) => { if (v === "cancel" || v === null) finish(null); });
+          }
+          timer = setTimeout(attempt, 2000);
+          return;
+        }
+        if (r.status === "error") { finish(null); await notice("Salvar e encerrar", r.message); return; }
+        finish(r);
+      };
+      dialog({ title: "Gravando…", text: "Gravando a planilha e movendo as fotos…",
+               spinner: true, buttons: [] });
+      attempt();
+    });
   }
   $("p-save").addEventListener("click", savePanel);
   $("p-help").addEventListener("click", () => dialog({
     title: "Ajuda da verificação",
     text: "Confira o consumo e o número do medidor na foto. Os campos marcados \"Revisar\" "
-      + "levaram a foto à verificação. Corrija o que estiver errado e clique em Próxima. "
+      + "levaram a foto à verificação. Corrija o que estiver errado e clique em Validar: "
+      + "só as fotos validadas são gravadas no \"Salvar e encerrar\", e os campos delas "
+      + "passam a mostrar \"Revisado\". "
       + "Molduras: amarela, visor de ciclométrico; azul, visor digital; verde, número de série.",
-    list: ["Enter ou Tab: próximo campo; no último, Próxima",
+    list: ["Enter ou Tab: próximo campo; no último, Validar",
            "Seta direita: avançar sem conferir; seta esquerda ou Backspace: voltar",
            "Espaço: muda o realce (Original, Autocontraste, CLAHE, Negativo)",
            "R: reset do zoom, do pan e do realce",
