@@ -1,4 +1,4 @@
-"""Descrição da máquina para a aba Execução (E115; ET8, T8.2).
+"""Hardware da máquina: descrição para a aba Execução (E115) e GPU (E06; ET8).
 
 O tempo por imagem só tem sentido junto com o hardware que o mediu. A descrição
 usa só a biblioteca padrão: o nome do processador vem do registro do Windows, e a
@@ -54,10 +54,35 @@ def memory_gb() -> float | None:
         return None
 
 
-def describe_machine() -> str:
-    """Texto da coluna Máquina: processador; núcleos lógicos; memória."""
-    parts = [cpu_name(), f"{os.cpu_count() or 0} núcleos lógicos"]
+def logical_cores() -> int:
+    return os.cpu_count() or 1
+
+
+def gpu_name() -> str | None:
+    """Nome da GPU NVIDIA que o PyTorch consegue usar; None sem GPU utilizável."""
+    import torch
+    try:
+        if torch.cuda.is_available():
+            return torch.cuda.get_device_name(0)
+    except (RuntimeError, AssertionError):
+        pass
+    return None
+
+
+def exact_gpu_math() -> None:
+    """Desliga o TF32 da GPU (padrão do cuDNN nas convoluções da série RTX 30). Com ele
+    ligado, cerca de 1% das decisões do leitor mudava em relação à CPU (T6c.5, G-a)."""
+    import torch
+    torch.backends.cudnn.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_tf32 = False
+
+
+def describe_machine(gpu: str | None = None) -> str:
+    """Texto da coluna Máquina: processador; núcleos lógicos; memória; GPU usada."""
+    parts = [cpu_name(), f"{logical_cores()} núcleos lógicos"]
     memory = memory_gb()
     if memory is not None:
         parts.append(f"{memory:.0f} GB de RAM".replace(".", ","))
+    if gpu:
+        parts.append(f"GPU {gpu}")
     return "; ".join(parts)

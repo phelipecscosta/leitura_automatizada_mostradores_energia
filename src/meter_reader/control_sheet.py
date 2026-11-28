@@ -55,10 +55,12 @@ EXECUTION_COLUMNS = (
     "Tempo por imagem (ms)",
     "Máquina",
     "Threads",
+    "Fotos simultâneas",
 )
 _DATETIME_FORMAT = "dd/mm/yyyy hh:mm:ss"
 
-PROFILES = ("CPU", "GPU")
+PROFILE_CPU, PROFILE_GPU, PROFILE_GPU_FALLBACK = "CPU", "GPU", "GPU com retorno à CPU"
+PROFILES = (PROFILE_CPU, PROFILE_GPU, PROFILE_GPU_FALLBACK)
 PARAMETERS_DISABLED = "desativada"
 _PARAMETERS_RE = re.compile(r"^(desativada|ativa \(.+\))$")
 
@@ -80,24 +82,26 @@ class ExecutionRecord:
 
     timestamp: datetime
     kind: RunKind
-    profile: str  # "CPU" ou "GPU" (E06)
+    profile: str  # "CPU", "GPU" ou "GPU com retorno à CPU" (E06; T8.4a)
     model_versions: str
     parameters: str  # "desativada" ou "ativa (nome do arquivo)"
     images: int  # imagens lidas neste processamento
     ms_per_image: float  # tempo do processamento das imagens, sem carregar os modelos
     machine: str  # processador, núcleos lógicos e memória (meter_reader.machine)
-    threads: int  # threads do PyTorch usadas no processamento
+    threads: int  # threads do PyTorch por foto
+    workers: int = 1  # fotos processadas ao mesmo tempo (calibração P-b, T8.4a)
 
     def __post_init__(self) -> None:
         if self.profile not in PROFILES:
-            raise ValueError("Perfil de execução precisa ser CPU ou GPU.")
+            raise ValueError("Perfil de execução fora do vocabulário.")
         if not self.model_versions:
             raise ValueError("A versão dos modelos não pode ficar vazia.")
         if not _PARAMETERS_RE.fullmatch(self.parameters):
             raise ValueError("Estado da validação por Parâmetros fora do padrão.")
-        for value in (self.images, self.threads):
+        for value in (self.images, self.threads, self.workers):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                raise ValueError("Imagens e threads precisam ser inteiros não negativos.")
+                raise ValueError("Imagens, threads e fotos simultâneas precisam ser inteiros "
+                                 "não negativos.")
         if isinstance(self.ms_per_image, bool) or not isinstance(self.ms_per_image, (int, float)) \
                 or self.ms_per_image < 0:
             raise ValueError("O tempo por imagem precisa ser um número não negativo.")
@@ -191,11 +195,11 @@ def _cells_to_row(values: tuple) -> ControlRow:
 
 
 def _cells_to_execution(values: tuple) -> ExecutionRecord:
-    timestamp, kind, profile, versions, parameters, images, ms, machine, threads = values
+    timestamp, kind, profile, versions, parameters, images, ms, machine, threads, workers = values
     if not isinstance(timestamp, datetime):
         raise ValueError("Data e hora inválida.")
     return ExecutionRecord(timestamp, RunKind(kind), profile, versions, parameters,
-                           images, ms, machine, threads)
+                           images, ms, machine, threads, workers)
 
 
 # ---------------------------------------------------------------------
@@ -260,7 +264,8 @@ def write_control(path: Path | str, rows: Iterable[ControlRow],
     for record in executions:
         execution.append([record.timestamp, str(record.kind), record.profile,
                           record.model_versions, record.parameters, record.images,
-                          round(float(record.ms_per_image), 1), record.machine, record.threads])
+                          round(float(record.ms_per_image), 1), record.machine, record.threads,
+                          record.workers])
         execution.cell(execution.max_row, 1).number_format = _DATETIME_FORMAT
 
     # Arquivo temporário na mesma pasta: a troca final é uma única operação

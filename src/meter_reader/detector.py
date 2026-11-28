@@ -178,6 +178,7 @@ class DetectorModel:
     gate_threshold: float
     field_cut: float
     info: dict = field(default_factory=dict)  # procedência gravada no artefato
+    device: str = "cpu"  # "cuda" no perfil GPU (E06; ET8, T8.4a)
 
     def decide(self, boxes, scores, labels) -> DetectionResult:
         """Porta, família e campos a partir das caixas de uma foto."""
@@ -195,15 +196,17 @@ class DetectorModel:
                                select_fields(boxes, scores, labels, self.field_cut))
 
     def predict(self, path: Path) -> DetectionResult:
-        """Uma foto em disco, em CPU: entrada, S1 e decisão."""
+        """Uma foto em disco: entrada, S1 (no dispositivo do modelo) e decisão (em CPU)."""
         with torch.no_grad():
-            out = self.model([load_input(Path(path))])[0]
-        return self.decide(out["boxes"].numpy(), out["scores"].numpy(), out["labels"].numpy())
+            out = self.model([load_input(Path(path)).to(self.device)])[0]
+        return self.decide(out["boxes"].cpu().numpy(), out["scores"].cpu().numpy(),
+                           out["labels"].cpu().numpy())
 
 
-def load_detector(path: Path, expected_sha256: str | None = None) -> DetectorModel:
-    """Carrega o artefato do detector em CPU, conferindo o SHA-256 (se informado) e o
-    contrato (formato e ordem das classes)."""
+def load_detector(path: Path, expected_sha256: str | None = None,
+                  device: str = "cpu") -> DetectorModel:
+    """Carrega o artefato do detector, conferindo o SHA-256 (se informado) e o contrato
+    (formato e ordem das classes). Na GPU, sem TF32 (E87)."""
     path = Path(path)
     if expected_sha256 is not None:
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha256:
@@ -215,5 +218,8 @@ def load_detector(path: Path, expected_sha256: str | None = None) -> DetectorMod
         raise DetectorArtifactError("As classes do artefato não seguem a ordem DETECTOR_CLASSES.")
     model = build_ssd(data["formas"])
     model.load_state_dict(data["pesos"])
-    return DetectorModel(model.eval(), float(data["limiar_porta"]), float(data["corte_campos"]),
-                         dict(data["info"]))
+    if device != "cpu":
+        from meter_reader.machine import exact_gpu_math
+        exact_gpu_math()
+    return DetectorModel(model.eval().to(device), float(data["limiar_porta"]),
+                         float(data["corte_campos"]), dict(data["info"]), device)

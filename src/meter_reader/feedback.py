@@ -54,7 +54,7 @@ def _percent(part: int, total: int) -> str:
 
 def format_feedback(summary: Summary, control_path: Path, updated: bool, parameters: str,
                     stale_by_folder: dict[str, int] | None = None,
-                    stale_list: str | None = None, provisional: bool = False) -> str:
+                    stale_list: str | None = None) -> str:
     """Texto do feedback: mensagem final, resumo estatístico e estado dos Parâmetros."""
     control_path = Path(control_path)
     action = "atualizada" if updated else "gerada"
@@ -71,9 +71,6 @@ def format_feedback(summary: Summary, control_path: Path, updated: bool, paramet
         lines.append(f"  {label.ljust(width)}  {_number(count):>7}  "
                      f"{_percent(count, summary.total):>6}")
     lines += ["", f"Validação por Parâmetros: {parameters}"]
-    if provisional:
-        lines.append("Leitura: provisória. Toda imagem que chega ao leitor vai para "
-                     "verificação; nenhuma é aprovada automaticamente.")
     if stale_by_folder:
         total = sum(stale_by_folder.values())
         subject = ("1 imagem deste processamento tem" if total == 1

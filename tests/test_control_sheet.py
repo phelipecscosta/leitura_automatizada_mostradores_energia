@@ -61,7 +61,7 @@ def test_cells_follow_spec_text(tmp_path) -> None:
     assert execution[0] == cs.EXECUTION_COLUMNS
     assert execution[1][1:] == ("completo", "CPU", "triagem C4 ee4fc0309027; leitura provisorio",
                                 "desativada", 6, 238.4,
-                                "Processador de teste; 8 núcleos lógicos; 16 GB de RAM", 4)
+                                "Processador de teste; 8 núcleos lógicos; 16 GB de RAM", 4, 1)
 
 
 def test_merge_replaces_in_place_and_appends() -> None:
@@ -164,12 +164,18 @@ _VALID_RECORD = dict(timestamp=datetime(2026, 1, 1), kind=cs.RunKind.FULL, profi
                                           ("parameters", "ativa"), ("parameters", "sim"),
                                           ("images", -1), ("images", 1.5), ("threads", True),
                                           ("ms_per_image", -0.1), ("ms_per_image", "rápido"),
-                                          ("machine", "")])
+                                          ("machine", ""), ("workers", -2)])
 def test_execution_record_vocabulary(field, value) -> None:
     kwargs = dict(_VALID_RECORD)
     kwargs[field] = value
     with pytest.raises(ValueError):
         cs.ExecutionRecord(**kwargs)
+
+
+def test_gpu_fallback_profile_is_accepted() -> None:
+    record = cs.ExecutionRecord(**{**_VALID_RECORD, "profile": "GPU com retorno à CPU",
+                                   "workers": 6})
+    assert record.workers == 6
 
 
 def test_parameters_active_with_file_name() -> None:

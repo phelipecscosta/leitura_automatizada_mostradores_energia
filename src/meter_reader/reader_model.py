@@ -42,11 +42,7 @@ _THRESHOLD_KEYS = ("d1_logit", "limiar_inferior_log", "temperatura_texto", "limi
                    "limiar_numero_log")
 BATCH = 64
 
-def exact_gpu_math() -> None:
-    """Desliga o TF32 da GPU (padrão do cuDNN nas convoluções da série RTX 30). Com ele
-    ligado, cerca de 1% das decisões mudava em relação à CPU (T6c.5, G-a)."""
-    torch.backends.cudnn.allow_tf32 = False
-    torch.backends.cuda.matmul.allow_tf32 = False
+from meter_reader.machine import exact_gpu_math  # noqa: E402,F401  (nome mantido aqui)
 class ReaderArtifactError(ValueError):
     """Artefato do leitor ausente, adulterado ou de outro formato."""
 

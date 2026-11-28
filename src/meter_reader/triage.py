@@ -19,6 +19,7 @@ from torchvision.models import MobileNet_V3_Large_Weights, mobilenet_v3_large
 
 from meter_reader.contracts import (PRODUCT_CLASSES, TRIAGE_GROUP_CLASS, TRIAGE_GROUPS,
                                     TRIAGE_REJECTIONS, Rejection)
+from meter_reader.machine import exact_gpu_math
 from meter_reader.preprocess import preprocess
 
 REJECTABLE_CLASSES = ("indeterminado", "multiplos", "outros")
@@ -118,6 +119,7 @@ class TriageModel:
     ensemble: TriageEnsemble
     threshold: float
     info: dict = field(default_factory=dict)  # procedência gravada no artefato
+    device: str = "cpu"  # "cuda" no perfil GPU (E06; ET8, T8.4a)
 
     def decide(self, group_logits: torch.Tensor) -> list[TriageResult]:
         """Decisões a partir dos logits de grupo calibrados (n, 12)."""
@@ -136,13 +138,15 @@ class TriageModel:
 
     def predict(self, path: Path) -> TriageResult:
         """Uma foto em disco: realce fixo, resolução nativa, as 3 redes e a decisão."""
-        x = preprocess(Path(path)).unsqueeze(0)
+        x = preprocess(Path(path)).unsqueeze(0).to(self.device)
         with torch.no_grad():
-            return self.decide(self.ensemble(x))[0]
+            return self.decide(self.ensemble(x).cpu())[0]
 
 
-def load_triage(path: Path, expected_sha256: str | None = None) -> TriageModel:
-    """Carrega o artefato do C4 em CPU, conferindo o SHA-256 (se informado) e o contrato."""
+def load_triage(path: Path, expected_sha256: str | None = None,
+                device: str = "cpu") -> TriageModel:
+    """Carrega o artefato do C4, conferindo o SHA-256 (se informado) e o contrato. Na GPU,
+    as contas são feitas sem TF32, para dar as mesmas decisões da CPU (E33, E66)."""
     path = Path(path)
     if expected_sha256 is not None:
         if hashlib.sha256(path.read_bytes()).hexdigest() != expected_sha256:
@@ -157,5 +161,7 @@ def load_triage(path: Path, expected_sha256: str | None = None) -> TriageModel:
         net = MobileNetTriageNet()
         net.load_state_dict(state)
         nets.append(net)
-    ensemble = TriageEnsemble(nets, data["temperatura"]).eval()
-    return TriageModel(ensemble, float(data["limiar"]), dict(data["info"]))
+    if device != "cpu":
+        exact_gpu_math()
+    ensemble = TriageEnsemble(nets, data["temperatura"]).eval().to(device)
+    return TriageModel(ensemble, float(data["limiar"]), dict(data["info"]), device)

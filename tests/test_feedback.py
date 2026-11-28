@@ -36,18 +36,18 @@ def test_spec_order_of_lines() -> None:
     assert positions == sorted(positions)
 
 
-def test_updated_provisional_and_stale() -> None:
+def test_updated_and_stale() -> None:
     text = format_feedback(Summary.from_rows(ROWS), CONTROL, updated=True,
                            parameters="desativada", stale_by_folder={"Verificar": 2},
-                           stale_list="Copias_antigas_20052026.txt", provisional=True)
-    assert "atualizada" in text and "Leitura: provisória" in text
+                           stale_list="Copias_antigas_20052026.txt")
+    assert "atualizada" in text and "provisória" not in text
     assert "Atenção: 2 imagens" in text and "Verificar: 2" in text
     assert "Copias_antigas_20052026.txt, na pasta do lote" in text
 
 
 def test_no_photo_name_in_text() -> None:
     text = format_feedback(Summary.from_rows(ROWS), CONTROL, False, "desativada",
-                           stale_by_folder={"Verificar": 1}, provisional=True)
+                           stale_by_folder={"Verificar": 1})
     assert not any(r.photo_name in text for r in ROWS)
 
 
