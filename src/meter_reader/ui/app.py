@@ -22,7 +22,7 @@ from pathlib import Path
 
 import webview
 
-from meter_reader import service
+from meter_reader import review, service
 from meter_reader.config import ConfigError, get_output_dir
 from meter_reader.contracts import Status
 from meter_reader.control_sheet import ControlFileError
@@ -97,6 +97,7 @@ class Api:
         self._output_root = output_root
         self._task = BackgroundTask()
         self._last_control: Path | None = None
+        self._queue: list[review.ReviewItem] = []
 
     # ------------------------------------------------------------------
     # Configuração e diálogos
@@ -216,6 +217,25 @@ class Api:
             os.startfile(self._last_control)  # noqa: S606 — arquivo gerado pelo software
             return True
         return False
+
+
+    # ------------------------------------------------------------------
+    # Painel de revisão (T8.5a)
+    # ------------------------------------------------------------------
+
+    def review_open(self) -> dict:
+        """Monta a fila de pendências de todos os lotes (spec 2.4, ação 2.3)."""
+        try:
+            self._queue, warnings = review.pending_queue(self._output())
+        except ConfigError as exc:
+            return {"count": 0, "warnings": [str(exc)]}
+        return {"count": len(self._queue), "warnings": warnings}
+
+    def review_item(self, index: int, mode: str = "original") -> dict | None:
+        """Imagens e campos da foto `index` da fila, com o realce `mode`."""
+        if not 0 <= index < len(self._queue) or mode not in review.ENHANCEMENTS:
+            return None
+        return review.item_view(self._queue[index], mode)
 
 
 def run(api: Api, debug: bool = False) -> None:

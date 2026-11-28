@@ -27,6 +27,7 @@ dependencies = [
     "openpyxl>=3.1,<4",   # planilha de controle (spec 2.5, item 1); licença MIT
     "python-dotenv>=1.0",
     "pywebview>=6.2,<7",  # janela nativa com WebView2 (E12); licença BSD-3
+    "opencv-python-headless>=4.10",  # realce CLAHE do painel de revisão (C-b); Apache-2.0
 ]
 
 [project.optional-dependencies]

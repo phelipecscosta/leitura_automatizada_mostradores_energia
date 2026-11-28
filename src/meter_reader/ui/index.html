@@ -93,6 +93,57 @@
   .dialog ul { margin: var(--space-3) 0; padding-left: var(--space-5);
                font-size: 14px; line-height: 20px; }
   .dialog .row { justify-content: flex-end; }
+  /* ---------- Painel de revisão (T8.5a) ---------- */
+  .panel { position: fixed; inset: 0; background: var(--color-background-soft); z-index: 5;
+           display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
+           gap: var(--space-4); padding: var(--space-4); }
+  .panel .col { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
+  .panel .head { background: var(--color-background); border: 1px solid var(--color-border);
+                 border-radius: var(--radius-md); padding: var(--space-3) var(--space-4);
+                 font-size: 14px; line-height: 22px; }
+  .panel .head b { font-weight: 600; }
+  .viewer { position: relative; overflow: hidden; background: #2A322D; cursor: grab;
+            border-radius: var(--radius-md); flex: 1; min-height: 0; user-select: none; }
+  .viewer.dragging { cursor: grabbing; }
+  .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; --inv: 1; }
+  .stage img { display: block; pointer-events: none; }
+  .frame { position: absolute; border: calc(2px * var(--inv)) solid; pointer-events: none; }
+  .frame span { position: absolute; left: 0; top: calc(-18px * var(--inv));
+                font-size: calc(12px * var(--inv)); line-height: calc(16px * var(--inv));
+                padding: 0 calc(4px * var(--inv)); color: #1E2822; font-weight: 600; }
+  .frame.consumo-ciclometrico { border-color: #F2C200; } .frame.consumo-ciclometrico span { background: #F2C200; }
+  .frame.consumo-digital { border-color: #0DA9FF; } .frame.consumo-digital span { background: #0DA9FF; }
+  .frame.serie { border-color: #00A443; } .frame.serie span { background: #00A443; color: #FFFFFF; }
+  .frames-off .frame { display: none; }
+  .tools { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+  .tools button, .small { padding: 6px 14px; font-size: 14px; }
+  .block { background: var(--color-background); border: 1px solid var(--color-border);
+           border-radius: var(--radius-md); padding: var(--space-4);
+           display: flex; flex-direction: column; gap: var(--space-2); }
+  .crop { height: 120px; flex: none; border-radius: var(--radius-sm); }
+  .unavailable { color: #C6CCC8; display: flex; align-items: center; justify-content: center;
+                 height: 100%; font-size: 14px; }
+  /* Valores centralizados sob o recorte: o analista só olha para cima e para baixo */
+  .field-label { font-size: 12px; line-height: 16px; font-weight: 500; text-align: center;
+                 color: var(--color-text-secondary); }
+  .field { display: flex; align-items: center; justify-content: center; gap: var(--space-3);
+           position: relative; }
+  .field input { font: inherit; font-size: 28px; line-height: 36px; letter-spacing: 1px;
+                 font-variant-numeric: tabular-nums; width: min(100%, 320px); padding: 6px 12px;
+                 text-align: center;
+                 border: 1.5px solid var(--color-border); border-radius: var(--radius-sm); }
+  .field input:focus { outline: none; border-color: var(--color-primary); }
+  .field input:disabled { background: var(--color-background-soft); }
+  .field .tag { position: absolute; right: 0; }  /* o selo não tira o valor do centro */
+  .annotated { font-size: 22px; line-height: 30px; letter-spacing: 1px; text-align: center;
+               font-variant-numeric: tabular-nums; color: var(--color-text-secondary); }
+  .tag { font-size: 12px; font-style: italic; font-weight: 600; white-space: nowrap; }
+  .tag.ok { color: var(--color-primary); } .tag.bad { color: var(--color-error); }
+  .reason { display: flex; align-items: center; gap: var(--space-2); }
+  .reason .text { flex: 1; font-weight: 600; }
+  .bottom { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
+  kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--color-border);
+        border-radius: 6px; padding: 1px 6px; background: var(--color-background-soft); }
 </style>
 </head>
 <body>
@@ -106,7 +157,9 @@
     <div class="actions">
       <button id="analyze" class="primary big" disabled>Analisar fotos</button>
       <button id="audit" class="secondary big" disabled>Auditar</button>
+      <button id="pending" class="primary big hidden">Iniciar verificação manual pendente</button>
     </div>
+    <p id="pending-warnings" class="notice hidden"></p>
   </section>
 
   <section class="card" aria-live="polite">
@@ -130,6 +183,53 @@
     </div>
   </section>
 </main>
+
+<section id="panel" class="panel hidden" aria-label="Verificação manual">
+  <div class="col">
+    <div class="head">
+      <div><b>Foto:</b> <span id="p-photo"></span> <span class="muted" id="p-lot"></span></div>
+      <div><b>Fila:</b> <span id="p-queue"></span></div>
+      <div><b>Tipo detectado:</b> <span id="p-type"></span></div>
+    </div>
+    <div id="p-viewer" class="viewer"><div class="stage"><img alt="Foto em revisão"></div></div>
+    <div class="tools">
+      <button id="p-frames" class="secondary">Molduras: ligadas</button>
+      <button id="p-reset" class="secondary">Reset da imagem</button>
+      <span class="muted">Realce: <b id="p-mode">Original</b> (espaço muda)</span>
+    </div>
+  </div>
+  <div class="col">
+    <div class="block">
+      <div class="reason">
+        <span class="text" id="p-reason"></span>
+        <button id="p-back" class="secondary small" title="Voltar (seta esquerda)">Voltar</button>
+        <button id="p-forward" class="secondary small" title="Avançar (seta direita)">Avançar</button>
+      </div>
+      <div id="p-crop-c" class="viewer crop"></div>
+      <div class="field-label">Função detectada</div>
+      <div class="field"><span id="p-function"></span>
+        <button id="p-not-consumption" class="secondary small" tabindex="-1">Função da imagem não é consumo</button></div>
+      <div class="field-label">Consumo detectado</div>
+      <div class="field"><input id="p-consumption" inputmode="numeric" autocomplete="off">
+        <span id="p-consumption-tag" class="tag"></span></div>
+      <div class="field-label">Consumo anotado</div>
+      <div id="p-consumption-annotated" class="annotated"></div>
+    </div>
+    <div class="block">
+      <div id="p-crop-s" class="viewer crop"></div>
+      <div class="field-label">Número detectado</div>
+      <div class="field"><input id="p-serial" autocomplete="off">
+        <span id="p-serial-tag" class="tag"></span></div>
+      <div class="field-label">Número anotado</div>
+      <div id="p-serial-annotated" class="annotated"></div>
+    </div>
+    <div class="bottom">
+      <button id="p-next" class="primary">Próxima</button>
+      <button id="p-save" class="secondary">Salvar e encerrar</button>
+      <button id="p-help" class="secondary small">Ajuda</button>
+    </div>
+  </div>
+</section>
 
 <div id="overlay" class="overlay hidden">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
@@ -321,13 +421,269 @@
     $("result-performance").textContent = r.performance;
     $("review").classList.toggle("hidden", !r.needs_review);
     $("result").classList.remove("hidden");
+    refreshPending();
   }
 
   $("open-sheet").addEventListener("click", async () => {
     if (!(await api().open_control())) notice("Planilha", "Não foi possível abrir a planilha.");
   });
-  $("review").addEventListener("click", () => notice("Verificação manual",
-    "A verificação manual entra na próxima tarefa (T8.5)."));
+  $("review").addEventListener("click", () => openPanel());
+  $("pending").addEventListener("click", () => openPanel());
+
+  // ------------------------------------------------------------------
+  // Pendências ao abrir (spec 2.4, ação 2.3)
+  // ------------------------------------------------------------------
+  async function refreshPending() {
+    const q = await api().review_open();
+    $("pending").textContent = `Iniciar verificação manual pendente (${q.count})`;
+    $("pending").classList.toggle("hidden", !q.count);
+    $("pending-warnings").textContent = q.warnings.join("\n");
+    $("pending-warnings").classList.toggle("hidden", !q.warnings.length);
+    return q;
+  }
+  window.addEventListener("pywebviewready", refreshPending);
+
+  // ------------------------------------------------------------------
+  // Visualizador com zoom (roda do mouse) e pan (arrastar); só exibição
+  // ------------------------------------------------------------------
+  class Viewer {
+    constructor(el, zoom = true) {
+      this.el = el; this.zoom = zoom; this.w = 0; this.h = 0;
+      el.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+      el.addEventListener("mousedown", (e) => this.onDown(e));
+    }
+    show(src, frames = [], keepTransform = false) {
+      // keepTransform: troca só a imagem (mudança de realce), sem mexer no zoom e no pan
+      if (!src) { this.el.innerHTML = '<div class="unavailable">Recorte indisponível</div>'; this.stage = null; return; }
+      const fresh = !keepTransform || !this.stage;
+      if (fresh) {
+        this.el.innerHTML = '<div class="stage"><img alt=""></div>';
+        this.stage = this.el.firstChild;
+      }
+      const img = this.stage.querySelector("img");
+      if (fresh) img.onload = () => { this.w = img.naturalWidth; this.h = img.naturalHeight; this.reset(); };
+      img.src = src;
+      this.stage.querySelectorAll(".frame").forEach((f) => f.remove());
+      for (const f of frames) {
+        const [x0, y0, x1, y1] = f.box;
+        const d = document.createElement("div");
+        d.className = "frame " + f.kind;
+        Object.assign(d.style, { left: x0 + "px", top: y0 + "px", width: (x1 - x0) + "px", height: (y1 - y0) + "px" });
+        d.innerHTML = "<span></span>";
+        d.firstChild.textContent = f.label;
+        this.stage.appendChild(d);
+      }
+    }
+    reset() {
+      if (!this.stage) return;
+      const r = this.el.getBoundingClientRect();
+      const w = this.w || 1, h = this.h || 1;
+      this.s = Math.min(r.width / w, r.height / h);
+      this.x = (r.width - w * this.s) / 2; this.y = (r.height - h * this.s) / 2;
+      this.apply();
+    }
+    apply() {
+      this.stage.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.s})`;
+      this.stage.style.setProperty("--inv", 1 / this.s);
+    }
+    onWheel(e) {
+      if (!this.stage || !this.zoom) return;
+      e.preventDefault();
+      const r = this.el.getBoundingClientRect();
+      const px = e.clientX - r.left, py = e.clientY - r.top;
+      const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      this.x = px - (px - this.x) * f; this.y = py - (py - this.y) * f; this.s *= f;
+      this.apply();
+    }
+    onDown(e) {
+      if (!this.stage) return;
+      const sx = e.clientX - this.x, sy = e.clientY - this.y;
+      this.el.classList.add("dragging");
+      const move = (m) => { this.x = m.clientX - sx; this.y = m.clientY - sy; this.apply(); };
+      const up = () => { this.el.classList.remove("dragging");
+        document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    }
+  }
+  const photoViewer = new Viewer($("p-viewer"));
+  const cropC = new Viewer($("p-crop-c"));
+  const cropS = new Viewer($("p-crop-s"));
+
+  // ------------------------------------------------------------------
+  // Agrupamento dos números: medidor de 4 em 4 pela esquerda; leitura de 2 em 2
+  // pela direita, para alinhar "0012345" lido e "12345" anotado pela unidade
+  // ------------------------------------------------------------------
+  const groupMeter = (raw) => raw.replace(/(.{4})(?=.)/g, "$1 ");
+  function groupReading(raw) {
+    const parts = [];
+    for (let end = raw.length; end > 0; end -= 2) parts.unshift(raw.slice(Math.max(0, end - 2), end));
+    return parts.join(" ");
+  }
+  const rawOf = (value, digitsOnly) =>
+    value.toUpperCase().replace(digitsOnly ? /[^0-9]/g : /[^0-9A-Z]/g, "");
+  function bindGrouped(input, digitsOnly, group) {
+    input.addEventListener("input", () => {
+      input.value = group(rawOf(input.value, digitsOnly));
+      saveEdits();
+    });
+  }
+  bindGrouped($("p-consumption"), true, groupReading);
+  bindGrouped($("p-serial"), false, groupMeter);
+
+  // ------------------------------------------------------------------
+  // Fila e estado do painel (a gravação no rascunho e na planilha vem na T8.5b)
+  // ------------------------------------------------------------------
+  const MODES = ["original", "autocontraste", "clahe", "negativo"];
+  let queue = { count: 0 }, index = 0, mode = 0, view = null, confirmed = 0;
+  const edits = {};  // por posição na fila: consumo, número e "não é consumo"
+
+  async function openPanel() {
+    queue = await refreshPending();
+    if (!queue.count) { await notice("Verificação manual", "Não há fotos pendentes de verificação."); return; }
+    index = 0; mode = 0; confirmed = 0;
+    for (const k of Object.keys(edits)) delete edits[k];
+    $("panel").classList.remove("hidden");
+    await loadItem();
+  }
+
+  async function loadItem(keepView = false) {
+    view = await api().review_item(index, MODES[mode]);
+    if (!view) return;
+    $("p-photo").textContent = view.photo;
+    $("p-lot").textContent = `(lote ${view.lot})`;
+    $("p-queue").textContent = `${confirmed} de ${queue.count}`;
+    $("p-type").textContent = view.meter_type;
+    $("p-mode").textContent = view.mode_label;
+    $("p-reason").textContent = view.reason;
+    photoViewer.show(view.image, view.frames, keepView);
+    cropC.show(view.crop_consumption, [], keepView);
+    cropS.show(view.crop_serial, [], keepView);
+    if (keepView) return;
+    const e = edits[index] || { consumption: view.consumption, serial: view.serial, notConsumption: false };
+    edits[index] = e;
+    $("p-function").textContent = view.digital ? (view.function || "não lida") : "não se aplica";
+    $("p-not-consumption").classList.toggle("hidden", !view.digital);
+    $("p-consumption").value = groupReading(rawOf(e.consumption, true));
+    $("p-serial").value = groupMeter(rawOf(e.serial, false));
+    $("p-consumption-annotated").textContent = groupReading(view.consumption_annotated);
+    $("p-serial-annotated").textContent = groupMeter(view.serial_annotated);
+    setTag("p-consumption-tag", view.consumption_ok);
+    setTag("p-serial-tag", view.serial_ok);
+    applyNotConsumption(e.notConsumption);
+    // A caixa a revisar já começa ativa; com as duas, a do consumo (pedido do autor)
+    if (!view.consumption_ok && !e.notConsumption) $("p-consumption").focus();
+    else if (!view.serial_ok) $("p-serial").focus();
+    else $("p-next").focus();
+  }
+
+  function setTag(id, ok) {
+    $(id).textContent = ok ? "Aprovado" : "Revisar";
+    $(id).className = "tag " + (ok ? "ok" : "bad");
+  }
+  function applyNotConsumption(on) {
+    $("p-consumption").disabled = on;
+    $("p-not-consumption").textContent = on ? "Desfazer: a função é consumo" : "Função da imagem não é consumo";
+    if (on) { $("p-consumption").value = ""; setTag("p-consumption-tag", false); }
+  }
+  function saveEdits() {
+    if (!view) return;
+    edits[index] = { consumption: rawOf($("p-consumption").value, true),
+                     serial: rawOf($("p-serial").value, false),
+                     notConsumption: $("p-consumption").disabled };
+  }
+
+  $("p-not-consumption").addEventListener("click", () => {
+    const on = !$("p-consumption").disabled;
+    applyNotConsumption(on);
+    if (!on) $("p-consumption").value = groupReading(rawOf(view.consumption, true));
+    saveEdits();
+  });
+
+  async function go(delta) {
+    saveEdits();
+    const next = index + delta;
+    if (next < 0 || next >= queue.count) return;
+    index = next;
+    await loadItem();
+  }
+  $("p-back").addEventListener("click", () => go(-1));
+  $("p-forward").addEventListener("click", () => go(1));
+  $("p-next").addEventListener("click", async () => {
+    saveEdits();
+    confirmed += 1;  // T8.5b: grava no rascunho e marca a foto como conferida
+    if (index + 1 >= queue.count) {
+      $("p-queue").textContent = `${confirmed} de ${queue.count}`;
+      await notice("Verificação manual", "Todas as imagens pendentes foram revisadas.");
+      return;
+    }
+    await go(1);
+  });
+
+  function setFrames(on) {
+    $("p-viewer").classList.toggle("frames-off", !on);
+    $("p-frames").textContent = "Molduras: " + (on ? "ligadas" : "desligadas");
+  }
+  let framesOn = true;
+  $("p-frames").addEventListener("click", () => setFrames(framesOn = !framesOn));
+  async function resetImage() {
+    const changed = mode !== 0;
+    mode = 0;
+    if (changed) await loadItem(true);
+    photoViewer.reset(); cropC.reset(); cropS.reset();
+  }
+  $("p-reset").addEventListener("click", resetImage);
+
+  async function closePanel() {
+    const choice = await dialog({ title: "Sair da verificação",
+      text: "Deseja salvar as conferências feitas?",
+      buttons: [{ label: "Salvar e encerrar", value: "save" },
+                { label: "Sair sem salvar (modificações não serão salvas)", value: "quit" },
+                { label: "Continuar revisando", value: "stay" }] });
+    if (choice === "save") return savePanel();
+    if (choice === "quit") { $("panel").classList.add("hidden"); refreshPending(); }
+  }
+  async function savePanel() {
+    await notice("Salvar e encerrar", "A gravação na planilha e a movimentação das fotos entram no próximo bloco (T8.5b).");
+  }
+  $("p-save").addEventListener("click", savePanel);
+  $("p-help").addEventListener("click", () => dialog({
+    title: "Ajuda da verificação",
+    text: "Confira o consumo e o número do medidor na foto. Os campos marcados \"Revisar\" "
+      + "levaram a foto à verificação. Corrija o que estiver errado e clique em Próxima. "
+      + "Molduras: amarela, visor de ciclométrico; azul, visor digital; verde, número de série.",
+    list: ["Enter ou Tab: próximo campo; no último, Próxima",
+           "Seta direita: avançar sem conferir; seta esquerda ou Backspace: voltar",
+           "Espaço: muda o realce (Original, Autocontraste, CLAHE, Negativo)",
+           "R: reset do zoom, do pan e do realce",
+           "Caps Lock: liga e desliga as molduras",
+           "Roda do mouse: zoom; arrastar: mover a imagem",
+           "Esc: sai do campo; fora de um campo, sai da verificação"],
+    buttons: [{ label: "Fechar", value: true }] }));
+
+  // Teclas do painel (interpretações 2 e 6 da ET8)
+  document.addEventListener("keydown", async (e) => {
+    if ($("panel").classList.contains("hidden") || !$("overlay").classList.contains("hidden")) return;
+    const el = document.activeElement;
+    const typing = el && el.tagName === "INPUT";
+    if (e.key === "CapsLock") { setFrames(framesOn = !framesOn); return; }
+    if (e.code === "Space") {
+      e.preventDefault();  // nenhum campo aceita espaço
+      mode = (mode + 1) % MODES.length;
+      await loadItem(true);
+      return;
+    }
+    if (e.key === "Enter" && typing) {
+      e.preventDefault();
+      if (el.id === "p-consumption") $("p-serial").focus(); else $("p-next").focus();
+      return;
+    }
+    if (e.key === "Escape") { if (typing) el.blur(); else await closePanel(); return; }
+    if (typing) return;
+    if (e.key === "ArrowLeft" || e.key === "Backspace") { e.preventDefault(); await go(-1); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); await go(1); }
+    else if (e.key === "r" || e.key === "R") await resetImage();
+  });
   $("audit").addEventListener("click", () => notice("Auditar",
     "A auditoria entra numa próxima tarefa (T8.6)."));
 </script>
