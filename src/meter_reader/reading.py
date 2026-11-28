@@ -53,6 +53,7 @@ class ArtifactReader:
         fields = detection.fields
         family = fields.family or meter_type
         display = serial = function = probs = None
+        display_conf = serial_conf = None  # confiança calibrada, para o painel (T8.6)
         display_class = DISPLAY_CLASS[family] if fields.consumption is not None else None
         with Image.open(path) as opened:
             image = opened.convert("RGB")
@@ -60,28 +61,31 @@ class ArtifactReader:
             crop = _crop(image, fields.consumption, display_class)
             if crop is not None:
                 out = self.model.read([crop], display_class)[0]
-                display = out.field()
+                display, display_conf = out.field(), out.confidence
                 if display_class == DISPLAY_CLASS["digital"]:
                     probs = out.function
                     function = function_decision(probs, self.model.function_threshold)
         crop = _crop(image, fields.serial, SERIAL)
         if crop is not None:
-            serial = self.model.read([crop], SERIAL)[0].field()
+            serial_out = self.model.read([crop], SERIAL)[0]
+            serial, serial_conf = serial_out.field(), serial_out.confidence
         out_row = decide(path.name, row, family, display, serial, function, self.model.log_low,
                          self.model.serial_log_low)
         flags = field_flags(row, family, display, serial, function, self.model.log_low)
         record = PhotoRecord(
             path.name, None,
-            _field(fields.consumption, display_class, display, flags.consumption),
+            _field(fields.consumption, display_class, display, flags.consumption, display_conf),
             _field(fields.serial, SERIAL if fields.serial is not None else None, serial,
-                   flags.serial),
+                   flags.serial, serial_conf),
             None if probs is None else max(FUNCTION_CLASSES, key=probs.get),
             None if probs is None else sum(probs[c] for c in CONSUMPTION_CLASSES),
             flags.function)
         return out_row, record
 
 
-def _field(box, field_class: str | None, reading, ok: bool) -> FieldRecord:
-    """Campo do registro: caixa, classe, leitura livre (se houve) e selo."""
+def _field(box, field_class: str | None, reading, ok: bool,
+           confidence: float | None = None) -> FieldRecord:
+    """Campo do registro: caixa, classe, leitura livre (se houve), selo e confiança."""
     return FieldRecord(as_box(box), field_class, None if reading is None else reading.text,
-                       None if reading is None else float(reading.log_conf), ok)
+                       None if reading is None else float(reading.log_conf), ok,
+                       None if confidence is None else float(confidence))

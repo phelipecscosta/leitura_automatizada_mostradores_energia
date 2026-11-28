@@ -57,14 +57,17 @@ def test_unreadable_lot_is_skipped_with_a_warning(processed) -> None:
 
 
 def test_not_consumption_rows_leave_the_queue(processed) -> None:
-    control = processed / "20052026" / "Controle_20052026.xlsx"
+    lot = processed / "20052026"
+    control = lot / "Controle_20052026.xlsx"
     rows, executions = read_control(control)
-    rows = [replace(r, function=wrong_function("103"), reason=Reason.WRONG_FUNCTION,
-                    reading=None, review=Review.NOT_CONSUMPTION)
+    rows = [replace(r, function=wrong_function("103"), reason=Reason.WRONG_FUNCTION_DISPLAY,
+                    status=Status.REJECTED_NOT_CONSUMPTION, reading=None,
+                    review=Review.NOT_CONSUMPTION)
             if r.photo_name == "medidor1.jpg" else r for r in rows]
     write_control(control, rows, executions)
-    items, _ = review.pending_queue(processed)
+    items, _ = review.pending_queue(processed)  # gravação interrompida: completa a mudança
     assert [i.path.name for i in items] == ["medidor2.JPG"]
+    assert (lot / "Rejeitadas" / "Função incorreta" / "medidor1.jpg").exists()
 
 
 @pytest.mark.parametrize("mode", review.ENHANCEMENTS)
@@ -164,7 +167,8 @@ def test_commit_approves_moves_and_logs(processed) -> None:
                1: review.Entry("20", "A2", False, False)}   # só olhada: não grava
     review.save_entry(items[0], entries[0])
     totals = review.commit(items, entries, now=datetime(2026, 11, 28, 14), user="analista")
-    assert totals == {"approved": 1, "not_consumption": 0, "missing": 0}
+    assert totals == {"approved": 1, "rejected": 0, "not_consumption": 0, "confirmed": 0,
+                      "corrected": 0, "missing": 0}
     assert (lot / "Aprovadas" / "medidor1.jpg").exists()
     assert (lot / "Verificar" / "medidor2.JPG").exists()
     rows = {r.photo_name: r for r in read_control(lot / "Controle_20052026.xlsx")[0]}
@@ -179,14 +183,16 @@ def test_commit_approves_moves_and_logs(processed) -> None:
     assert [i.path.name for i in review.pending_queue(processed)[0]] == ["medidor2.JPG"]
 
 
-def test_commit_not_consumption_keeps_the_photo_in_verificar(processed) -> None:
+def test_commit_not_consumption_rejects_the_photo(processed) -> None:
     lot = processed / "20052026"
     items, _ = review.pending_queue(processed)
-    review.commit(items, {0: review.Entry("", "A1", True, True)})
+    totals = review.commit(items, {0: review.Entry("", "A1", True, True)})
+    assert (totals["rejected"], totals["not_consumption"]) == (1, 1)
     row = {r.photo_name: r for r in read_control(lot / "Controle_20052026.xlsx")[0]}["medidor1.jpg"]
-    assert (row.status, row.reason, row.review, row.reading) == (
-        Status.NEEDS_REVIEW, Reason.WRONG_FUNCTION, Review.NOT_CONSUMPTION, None)
-    assert (lot / "Verificar" / "medidor1.jpg").exists()
+    assert (row.status, row.reason, row.review, row.reading, row.meter_number) == (
+        Status.REJECTED_NOT_CONSUMPTION, Reason.WRONG_FUNCTION_DISPLAY,
+        Review.NOT_CONSUMPTION, None, "A1")
+    assert (lot / "Rejeitadas" / "Função incorreta" / "medidor1.jpg").exists()
     assert [i.path.name for i in review.pending_queue(processed)[0]] == ["medidor2.JPG"]
 
 
@@ -215,7 +221,8 @@ def test_api_save_entry_checks_fields_before_confirming(processed) -> None:
     assert api.review_draft()["0"]["confirmed"] is False  # guardado, mas não conferido
     assert api.review_save_entry(0, "10", "a1", False, True)["ok"] is True
     assert api.review_open()["draft"] == 1
-    assert api.review_commit() == {"status": "ok", "approved": 1, "not_consumption": 0,
+    assert api.review_commit() == {"status": "ok", "approved": 1, "rejected": 0,
+                                   "not_consumption": 0, "confirmed": 0, "corrected": 0,
                                    "missing": 0}
 
 
@@ -277,5 +284,5 @@ def test_opening_the_queue_finishes_an_interrupted_move(processed) -> None:
     items, warnings = review.pending_queue(processed)
     assert [i.path.name for i in items] == ["medidor2.JPG"]
     assert (lot / "Aprovadas" / "medidor1.jpg").exists()
-    assert warnings == ["Lote 20052026: 1 foto(s) aprovada(s) numa gravação interrompida "
-                        "foram movidas para Aprovadas."]
+    assert warnings == ["Lote 20052026: 1 foto(s) conferida(s) numa gravação interrompida "
+                        "foram movidas para a pasta do seu status."]

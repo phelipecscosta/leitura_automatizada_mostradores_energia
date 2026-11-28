@@ -77,3 +77,23 @@ def append(path: Path, lines: list[list], now: datetime | None = None,
             writer.writerows([stamp, who, *line] for line in lines)
     except PermissionError as exc:
         raise HistoryLockedError(path.name) from exc
+
+
+def manually_approved(path: Path) -> set[str]:
+    """Fotos aprovadas numa verificação manual, pelas linhas "Verificação" do histórico.
+
+    A coluna Revisão guarda só a última conferência; depois de uma auditoria, é o
+    histórico que lembra que a foto passou por uma pessoa (Q-b′, T8.6).
+    """
+    if not Path(path).exists():
+        return set()
+    from meter_reader.contracts import Status
+    try:
+        with Path(path).open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle, delimiter=";"))
+    except (OSError, UnicodeDecodeError):
+        return set()
+    action, photo, after = COLUMNS.index("Ação"), COLUMNS.index("Foto"), \
+        COLUMNS.index("Status depois")
+    return {r[photo] for r in rows[1:] if len(r) > after and r[action] == VERIFICATION
+            and r[after] == Status.APPROVED}

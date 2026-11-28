@@ -16,7 +16,9 @@ CONTROL = Path("saida") / "20052026" / "Controle_20052026.xlsx"
 
 
 def test_summary_lines_cover_every_status_once() -> None:
-    assert sorted(s for s, _ in SUMMARY_LINES) == sorted(Status)
+    # "Rejeitada - Função não é consumo" só sai do painel, nunca do processamento (F-b)
+    assert sorted(s for s, _ in SUMMARY_LINES) == sorted(
+        set(Status) - {Status.REJECTED_NOT_CONSUMPTION})
 
 
 def test_counts_and_percentages() -> None:

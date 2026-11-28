@@ -17,6 +17,7 @@ SPEC_STATUS = [
     "Rejeitada - Corrompida",
     "Rejeitada - Não listada em BaseExtracao",
     "Não processada",
+    "Rejeitada - Função não é consumo",
 ]
 SPEC_REASONS_IN_PIPELINE_ORDER = [
     "Arquivo corrompido ou vazio",
@@ -35,6 +36,7 @@ SPEC_REASONS_IN_PIPELINE_ORDER = [
     "Função incorreta",
     "Cliente de alta criticidade",
     "Leitura fora dos Parâmetros",
+    "Função incorreta no visor",
 ]
 
 
@@ -311,7 +313,7 @@ def test_meter_type_texts_match_spec() -> None:
 def test_review_texts() -> None:
     assert [r.value for r in Review] == [
         "Verificada manualmente", "Verificada - função não é consumo",
-        "Auditada - confirmada", "Auditada - corrigida"]
+        "Auditada - confirmada", "Auditada - corrigida", "Auditada - função não é consumo"]
 
 
 @pytest.mark.parametrize("rejection", [Rejection(Status.REJECTED_OTHER, Reason.NOT_A_METER),
@@ -341,15 +343,17 @@ def test_verification_and_audit_only_on_approved_rows(review) -> None:
                    MeterType.CYCLOMETRIC, review)
 
 
-def test_not_consumption_review_rules() -> None:
-    # Digital em verificação, motivo de função e consumo NAN (D8′)
-    ControlRow("a.jpg", "A1", wrong_function("103"), None, Status.NEEDS_REVIEW,
-               Reason.WRONG_FUNCTION, MeterType.DIGITAL, Review.NOT_CONSUMPTION)
-    for bad in (dict(reading=10), dict(meter_type=MeterType.CYCLOMETRIC),
-                dict(reason=Reason.LOW_CONFIDENCE)):
+@pytest.mark.parametrize("review", [Review.NOT_CONSUMPTION, Review.AUDIT_NOT_CONSUMPTION])
+def test_not_consumption_review_rules(review) -> None:
+    # F-b (T8.6): digital, status e motivo próprios, número mantido e consumo NAN
+    ControlRow("a.jpg", "A1", wrong_function("103"), None, Status.REJECTED_NOT_CONSUMPTION,
+               Reason.WRONG_FUNCTION_DISPLAY, MeterType.DIGITAL, review)
+    for bad in (dict(reading=10), dict(meter_type=MeterType.CYCLOMETRIC), dict(function="03"),
+                dict(review=None), dict(status=Status.NEEDS_REVIEW, reason=Reason.WRONG_FUNCTION)):
         kwargs = dict(photo_name="a.jpg", meter_number="A1", function=None, reading=None,
-                      status=Status.NEEDS_REVIEW, reason=Reason.WRONG_FUNCTION,
-                      meter_type=MeterType.DIGITAL, review=Review.NOT_CONSUMPTION)
+                      status=Status.REJECTED_NOT_CONSUMPTION,
+                      reason=Reason.WRONG_FUNCTION_DISPLAY, meter_type=MeterType.DIGITAL,
+                      review=review)
         kwargs.update(bad)
         with pytest.raises(ValueError, match="consumo"):
             ControlRow(**kwargs)

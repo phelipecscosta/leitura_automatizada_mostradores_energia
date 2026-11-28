@@ -41,6 +41,7 @@ class FieldRecord:
     text: str | None         # leitura livre do comitê; None se o leitor não rodou
     log_conf: float | None
     ok: bool                 # True: Aprovado; False: Revisar
+    confidence: float | None = None  # calibrada pela temperatura (spec 11); a informada
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,8 @@ def detections_file_name(batch_date: date) -> str:
 def _field_from(data: dict) -> FieldRecord:
     box = data["box"]
     return FieldRecord(None if box is None else tuple(float(v) for v in box),
-                       data["field_class"], data["text"], data["log_conf"], bool(data["ok"]))
+                       data["field_class"], data["text"], data["log_conf"], bool(data["ok"]),
+                       data.get("confidence"))  # ausente nos lotes anteriores à T8.6
 
 
 def _record_from(data: dict) -> PhotoRecord:

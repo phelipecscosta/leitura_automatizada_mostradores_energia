@@ -15,8 +15,11 @@ Com motor falso e lote sintético, sem fotos do cliente: python scripts/dev_ui.p
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import os
 import sys
+import time
 from importlib.resources import files
 from pathlib import Path
 
@@ -37,9 +40,17 @@ from meter_reader.service import AlreadyProcessedError, Engine, InputError, RunC
 from meter_reader.triage import TriageArtifactError
 from meter_reader.ui.tasks import BackgroundTask
 
-WINDOW_TITLE = "Leitura de medidores"
+WINDOW_TITLE = "NeoVision"
 EXTRACTION_FILE_TYPES = ("Arquivo BaseExtracao (*.csv)",)
 SPREADSHEET_FILE_TYPES = ("Planilha do Excel (*.xlsx)",)
+# Última pasta usada nos diálogos, por máquina e utilizador (pedido do autor, T8.6)
+INTERFACE_FILE = "interface.json"
+# [Dados sensíveis] O logo identifica o cliente: fica fora dos repositórios, na pasta de
+# configuração da máquina (marca\logo_cliente.png, .jpg ou .svg)
+BRAND_FOLDER = "marca"
+BRAND_STEM = "logo_cliente"
+_IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                ".svg": "image/svg+xml"}
 
 # Erros com mensagem escrita para o utilizador, sem valores do cliente
 USER_ERRORS = (ConfigError, ExtractionFileError, ControlFileError, DetectionsFileError,
@@ -60,7 +71,42 @@ def _percent(part: int, total: int) -> str:
     return f"{100 * part / total if total else 0:.1f}%".replace(".", ",")
 
 
-def summary_view(result: service.RunResult, plan: service.RunPlan) -> dict:
+# Gráfico do resultado (pedido do autor, T8.6): 4 grupos, como pede o design system para
+# gráficos de rosca (2 a 5 categorias); as rejeições ficam detalhadas na legenda
+_REJECTIONS = ((Status.REJECTED_LOW_QUALITY, "Baixa qualidade"),
+               (Status.REJECTED_MULTIPLE, "Múltiplos medidores"),
+               (Status.REJECTED_OTHER, "Não são medidores"),
+               (Status.REJECTED_CORRUPTED, "Arquivo corrompido ou vazio"),
+               (Status.REJECTED_NOT_LISTED, "Fora do BaseExtracao"))
+
+
+def duration_text(seconds: float) -> str:
+    """Duração legível: "48 s", "2 min 05 s" ou "1 h 02 min"."""
+    seconds = round(seconds)
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, sec = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes} min {sec:02d} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min"
+
+
+def _groups(by_status, total: int) -> list[dict]:
+    def item(label, count, kind, parts=()):
+        return {"label": label, "count": count, "count_text": _number(count),
+                "percent": _percent(count, total), "kind": kind, "parts": list(parts)}
+
+    parts = [item(label, by_status[status], "part") for status, label in _REJECTIONS]
+    return [item("Aprovadas", by_status[Status.APPROVED], "ok"),
+            item("Precisam de verificação", by_status[Status.NEEDS_REVIEW], "review"),
+            item("Rejeitadas", sum(p["count"] for p in parts), "rejected", parts),
+            item("Não processadas (fora dos Parâmetros)", by_status[Status.NOT_PROCESSED],
+                 "skipped")]
+
+
+def summary_view(result: service.RunResult, plan: service.RunPlan,
+                 elapsed: float | None = None) -> dict:
     """Resultado de um processamento, pronto para a página (spec 2.4, ação 6)."""
     total = result.summary.total
     by_status = result.summary.by_status
@@ -75,11 +121,19 @@ def summary_view(result: service.RunResult, plan: service.RunPlan) -> dict:
     notes = [line for line in lines if line.startswith("Validação por Parâmetros")]
     start = next((i for i, line in enumerate(lines) if line.startswith("Atenção")), None)
     warning = "" if start is None else "\n".join(lines[start:])  # cópias antigas (2.3)
+    control = Path(result.control_path)
+    performance = (f"{service.describe_plan(plan)}. Perfil usado: {result.profile}; "
+                   f"{result.ms_per_image:.0f} ms por imagem.")
+    if elapsed is not None:
+        performance += f" Tempo total do lote: {duration_text(elapsed)}."
     return {
         "message": lines[0], "sheet": lines[1], "cards": cards, "notes": notes,
         "warning": warning, "needs_review": by_status[Status.NEEDS_REVIEW],
-        "performance": (f"{service.describe_plan(plan)}. Perfil usado: {result.profile}; "
-                        f"{result.ms_per_image:.0f} ms por imagem."),
+        "performance": performance,
+        "total": _number(total), "groups": _groups(by_status, total),
+        "lot_path": str(control.parent), "sheet_path": str(control),
+        "sheet_action": "atualizada" if "atualizada" in lines[1] else "gerada",
+        "parameters_active": any("ativa (" in n for n in notes),
     }
 
 
@@ -91,8 +145,13 @@ class Api:
     podem ser injetados (scripts/dev_ui.py, testes); senão, vêm da configuração.
     """
 
-    def __init__(self, engine: Engine | None = None, output_root: Path | None = None) -> None:
+    def __init__(self, engine: Engine | None = None, output_root: Path | None = None,
+                 settings_dir=service.config_dir, brand_dir=None, folder_dialog=None) -> None:
         self._window = None
+        self._folder_dialog = folder_dialog  # None: o diálogo nativo (testes injetam outro)
+        self._settings_dir = settings_dir
+        # Logo da concessionária: só na máquina, nunca no repositório (instruções 6.2)
+        self._brand_dir = brand_dir or (lambda: service.config_dir() / BRAND_FOLDER)
         self._engine = engine
         self._output_root = output_root
         self._task = BackgroundTask()
@@ -118,24 +177,69 @@ class Api:
             return None
         return str(result[0]) if isinstance(result, (list, tuple)) else str(result)
 
+    def _last_dir(self) -> str:
+        """Pasta inicial dos diálogos: a última usada; na primeira vez, Documentos."""
+        try:
+            data = json.loads((self._settings_dir() / INTERFACE_FILE).read_text(encoding="utf-8"))
+            last = Path(data["ultima_pasta"])
+            if last.is_dir():
+                return str(last)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        documents = Path.home() / "Documents"
+        return str(documents) if documents.is_dir() else ""
+
+    def _remember(self, chosen: str | None, is_folder: bool) -> str | None:
+        """Guarda a pasta do que foi escolhido, para o próximo diálogo abrir nela."""
+        if chosen:
+            folder = Path(chosen) if is_folder else Path(chosen).parent
+            try:
+                target = self._settings_dir() / INTERFACE_FILE
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(json.dumps({"ultima_pasta": str(folder)}, ensure_ascii=False),
+                                  encoding="utf-8")
+            except OSError:
+                pass  # sem a lembrança, o diálogo só abre em Documentos
+        return chosen
+
     def pick_folder(self) -> str | None:
-        """Diálogo nativo de pasta (spec 2.4, ação 3.1)."""
-        return self._first(self._window.create_file_dialog(webview.FileDialog.FOLDER))
+        """Diálogo nativo de pasta (spec 2.4, ação 3.1), aberto na última pasta usada."""
+        from meter_reader.ui.folder_dialog import FolderDialogError, pick_folder
+        native = self._folder_dialog or pick_folder
+        try:
+            chosen = native(self._last_dir(), "Escolha a pasta das fotos", WINDOW_TITLE)
+        except FolderDialogError:  # fora do Windows ou falha: o diálogo da pywebview
+            chosen = self._first(self._window.create_file_dialog(
+                webview.FileDialog.FOLDER, directory=self._last_dir()))
+        return self._remember(chosen, True)
+
+    def brand(self) -> dict:
+        """Logo do cliente como data URL, se houver um na pasta de configuração."""
+        for suffix, mime in _IMAGE_TYPES.items():
+            path = self._brand_dir() / f"{BRAND_STEM}{suffix}"
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            return {"client_logo": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}
+        return {"client_logo": None}
 
     def pick_extraction_file(self) -> str | None:
         """Diálogo nativo do BaseExtracao (spec 2.4, ação 3.3)."""
-        return self._first(self._window.create_file_dialog(
-            webview.FileDialog.OPEN, allow_multiple=False, file_types=EXTRACTION_FILE_TYPES))
+        return self._remember(self._first(self._window.create_file_dialog(
+            webview.FileDialog.OPEN, directory=self._last_dir(), allow_multiple=False,
+            file_types=EXTRACTION_FILE_TYPES)), False)
 
     def pick_parameters_file(self) -> str | None:
         """Diálogo nativo da planilha de Parâmetros (spec 2.4, ação 3.4.2)."""
-        return self._first(self._window.create_file_dialog(
-            webview.FileDialog.OPEN, allow_multiple=False, file_types=SPREADSHEET_FILE_TYPES))
+        return self._remember(self._first(self._window.create_file_dialog(
+            webview.FileDialog.OPEN, directory=self._last_dir(), allow_multiple=False,
+            file_types=SPREADSHEET_FILE_TYPES)), False)
 
     def save_template(self) -> dict:
         """Grava o modelo da planilha de Parâmetros onde o utilizador escolher (3.4.1)."""
         target = self._first(self._window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename=TEMPLATE_NAME,
+            webview.FileDialog.SAVE, directory=self._last_dir(), save_filename=TEMPLATE_NAME,
             file_types=SPREADSHEET_FILE_TYPES))
         if target is None:
             return {"saved": False, "message": "Gravação do modelo cancelada."}
@@ -192,12 +296,13 @@ class Api:
                 table = checked.table
             total = len(service.list_images(Path(folder))) if Path(folder).is_dir() else 0
             plan = engine.plan(progress=lambda d, m: progress(d, m, 0))
+            started = time.monotonic()
             result = service.analyze(
                 folder, base, complementary=complementary, output_root=self._output(),
                 engine=engine, plan=plan, parameters=table, cancelled=cancelled,
                 progress=lambda d, m: progress(d, m, total))
             self._last_control = result.control_path
-            return summary_view(result, plan)
+            return summary_view(result, plan, time.monotonic() - started)
 
         return self._task.start(job, user_errors=USER_ERRORS)
 
@@ -208,6 +313,25 @@ class Api:
     def cancel_task(self) -> None:
         """Pede o cancelamento da tarefa em andamento."""
         self._task.cancel()
+
+    def open_lot(self) -> bool:
+        """Abre no Explorador a pasta do lote do último processamento."""
+        if self._last_control is None or not self._last_control.parent.is_dir():
+            return False
+        if sys.platform == "win32":
+            os.startfile(self._last_control.parent)  # noqa: S606 — pasta gerada pelo software
+            return True
+        return False
+
+    def show_control(self) -> bool:
+        """Abre no Explorador a pasta do lote com a planilha de controle selecionada."""
+        if self._last_control is None or not self._last_control.exists():
+            return False
+        if sys.platform == "win32":
+            import subprocess
+            subprocess.Popen(["explorer", "/select,", str(self._last_control)])  # noqa: S603, S607
+            return True
+        return False
 
     def open_control(self) -> bool:
         """Abre a última planilha de controle no programa padrão (Excel)."""
@@ -230,6 +354,25 @@ class Api:
             self._queue, warnings = review.pending_queue(self._output())
         except ConfigError as exc:
             return {"count": 0, "warnings": [str(exc)], "draft": 0}
+        return {"count": len(self._queue), "warnings": warnings,
+                "draft": len(review.load_entries(self._queue))}
+
+    def audit_lots(self) -> dict:
+        """Lotes com aprovadas ainda não auditadas, para o diálogo do "Auditar" (S-a)."""
+        try:
+            lots = review.audit_lots(self._output())
+        except ConfigError as exc:
+            return {"lots": [], "error": str(exc)}
+        return {"lots": [{**lot, "label": f"{lot['lot'][:2]}/{lot['lot'][2:4]}/{lot['lot'][4:]}"}
+                         for lot in lots]}
+
+    def audit_open(self, lot: str) -> dict:
+        """Monta a fila da auditoria do lote (T8.6), das menos para as mais confiáveis."""
+        try:
+            self._queue, warnings = review.audit_queue(self._output(), lot)
+        except (ConfigError, ValueError, OSError):
+            return {"count": 0, "warnings": ["O lote escolhido não pôde ser aberto."],
+                    "draft": 0}
         return {"count": len(self._queue), "warnings": warnings,
                 "draft": len(review.load_entries(self._queue))}
 
@@ -279,7 +422,8 @@ class Api:
 
 def run(api: Api, debug: bool = False) -> None:
     """Abre a janela com a Api indicada. Fechar a janela encerra o programa (E12)."""
-    window = webview.create_window(WINDOW_TITLE, html=index_html(), js_api=api,
+    # text_select: a pywebview bloqueia a seleção de texto por padrão (pedido do autor)
+    window = webview.create_window(WINDOW_TITLE, html=index_html(), js_api=api, text_select=True,
                                    width=1280, height=800, min_size=(1024, 680),
                                    background_color="#F7F8F7")
     api._window = window

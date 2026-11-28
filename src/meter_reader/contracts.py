@@ -32,6 +32,8 @@ class Status(StrEnum):
     REJECTED_CORRUPTED = "Rejeitada - Corrompida"
     REJECTED_NOT_LISTED = "Rejeitada - Não listada em BaseExtracao"
     NOT_PROCESSED = "Não processada"
+    # Só por decisão humana, no painel (F-b, T8.6): o visor mostra outra função
+    REJECTED_NOT_CONSUMPTION = "Rejeitada - Função não é consumo"
 
 
 class Reason(StrEnum):
@@ -57,6 +59,8 @@ class Reason(StrEnum):
     WRONG_FUNCTION = "Função incorreta"
     HIGH_CRITICALITY = "Cliente de alta criticidade"
     OUT_OF_PARAMETERS = "Leitura fora dos Parâmetros"
+    # Fora do pipeline: só o painel grava (F-b, T8.6)
+    WRONG_FUNCTION_DISPLAY = "Função incorreta no visor"
 
 
 class MeterType(StrEnum):
@@ -91,6 +95,7 @@ class Review(StrEnum):
     NOT_CONSUMPTION = "Verificada - função não é consumo"
     AUDIT_CONFIRMED = "Auditada - confirmada"
     AUDIT_CORRECTED = "Auditada - corrigida"
+    AUDIT_NOT_CONSUMPTION = "Auditada - função não é consumo"
 
 
 # Classes de saída da triagem, na ordem do contrato (spec v11, 2.5, item 5; E49).
@@ -265,6 +270,7 @@ STATUS_REASONS: dict[Status, frozenset[Reason]] = {
     Status.REJECTED_CORRUPTED: frozenset({Reason.CORRUPTED}),
     Status.REJECTED_NOT_LISTED: frozenset({Reason.NOT_IN_EXTRACTION}),
     Status.NOT_PROCESSED: frozenset({Reason.NOT_IN_PARAMETERS}),
+    Status.REJECTED_NOT_CONSUMPTION: frozenset({Reason.WRONG_FUNCTION_DISPLAY}),
 }
 
 # Pasta de destino de cada status, relativa à pasta do lote (spec 2.3).
@@ -278,6 +284,7 @@ DESTINATION_FOLDERS: dict[Status, tuple[str, ...] | None] = {
     Status.REJECTED_CORRUPTED: ("Rejeitadas", "Corrompidas"),
     Status.REJECTED_NOT_LISTED: ("Rejeitadas", "Não listada"),
     Status.NOT_PROCESSED: None,
+    Status.REJECTED_NOT_CONSUMPTION: ("Rejeitadas", "Função incorreta"),
 }
 
 # Status em que nenhum tipo é determinado (spec 2.5, item 1.2.2). A rejeição pela
@@ -286,10 +293,12 @@ DESTINATION_FOLDERS: dict[Status, tuple[str, ...] | None] = {
 _TYPELESS_STATUSES = frozenset({Status.REJECTED_OTHER, Status.REJECTED_MULTIPLE,
                                 Status.REJECTED_CORRUPTED, Status.REJECTED_NOT_LISTED})
 _APPROVED_REVIEWS = frozenset({Review.VERIFIED, Review.AUDIT_CONFIRMED, Review.AUDIT_CORRECTED})
+NOT_CONSUMPTION_REVIEWS = frozenset({Review.NOT_CONSUMPTION, Review.AUDIT_NOT_CONSUMPTION})
 
 # Status em que todos os campos extraídos ficam NAN (spec 2.5, itens 2.3,
 # 2.4, 6, 7, 9, 10.2 e 11.1)
-_EMPTY_FIELD_STATUSES = frozenset(STATUS_REASONS) - {Status.APPROVED, Status.NEEDS_REVIEW}
+_EMPTY_FIELD_STATUSES = frozenset(STATUS_REASONS) - {Status.APPROVED, Status.NEEDS_REVIEW,
+                                                     Status.REJECTED_NOT_CONSUMPTION}
 
 FUNCTION_OK = "03"
 _WRONG_FUNCTION_RE = re.compile(r"^Função incorreta - \d+$")
@@ -346,11 +355,15 @@ class ControlRow:
                 raise ValueError("Este status não tem tipo de medidor.")
         if self.review in _APPROVED_REVIEWS and self.status is not Status.APPROVED:
             raise ValueError("Verificação e auditoria só existem em linhas aprovadas.")
-        if self.review is Review.NOT_CONSUMPTION and (
-                self.status is not Status.NEEDS_REVIEW or self.reason is not Reason.WRONG_FUNCTION
-                or self.reading is not None or self.meter_type is not MeterType.DIGITAL):
-            raise ValueError("\"Função não é consumo\" só vale num digital em verificação, "
-                             "com o motivo de função e sem leitura.")
+        human_rejection = self.status is Status.REJECTED_NOT_CONSUMPTION
+        if human_rejection != (self.review in NOT_CONSUMPTION_REVIEWS):
+            raise ValueError("\"Função não é consumo\" é uma decisão do painel e anda junto "
+                             "com o status \"Rejeitada - Função não é consumo\".")
+        if human_rejection and (self.reading is not None
+                                or self.meter_type is not MeterType.DIGITAL
+                                or self.function == FUNCTION_OK):
+            raise ValueError("\"Função não é consumo\" só vale num digital, sem leitura e "
+                             "sem a função de consumo.")
 
     @classmethod
     def rejected(cls, photo_name: str, rejection: Rejection,

@@ -17,6 +17,8 @@ from pathlib import Path
 from meter_reader.contracts import ControlRow, Status
 
 # Linhas do resumo, na ordem da spec (2.4, ação 6.2, itens 2 a 9)
+# Um status por linha; "Rejeitada - Função não é consumo" fica de fora porque só o
+# painel o grava, nunca o processamento (F-b, T8.6)
 SUMMARY_LINES = (
     (Status.APPROVED, "Imagens de medidores aprovadas com sucesso"),
     (Status.NEEDS_REVIEW, "Imagens de medidores que precisam de verificação"),

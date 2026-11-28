@@ -131,6 +131,7 @@ class DevReader:
         serial = None if kind == 2 else row.expected_meter_number
         consumption_ok, serial_ok = kind != 1, kind != 2
         function = "03" if family == "digital" else None
+        confidence = 0.70 + (zlib.crc32(name.encode()) % 30) / 100  # varia por foto (T8.6)
         if kind in (0, 3, 4):
             out = ControlRow(name, row.expected_meter_number, function, row.reading,
                              Status.APPROVED, None)
@@ -139,7 +140,8 @@ class DevReader:
             out = ControlRow(name, serial, function, reading, Status.NEEDS_REVIEW, reason)
         record = PhotoRecord(
             name, None,
-            FieldRecord(DISPLAY_BOX, display_class, str(reading).zfill(6), -0.2, consumption_ok),
+            FieldRecord(DISPLAY_BOX, display_class, str(reading).zfill(6), -0.2, consumption_ok,
+                        confidence),
             FieldRecord(SERIAL_BOX, "numero_serie", serial or "", -0.3, serial_ok),
             "03" if family == "digital" else None, 0.95 if family == "digital" else None,
             True if family == "digital" else None)
@@ -168,6 +170,8 @@ def main() -> None:
         create_lot(photos, args.fotos)
     output.mkdir(parents=True, exist_ok=True)
     print(f"Lote sintético: {photos}\nSaída: {output}")
+    # A última pasta usada e o logo do cliente ficam na pasta de configuração real, que o
+    # --novo não apaga; só o desempenho calibrado fica no lote sintético
     run(Api(dev_engine(args.atraso, config), output), debug=args.depurar)
 
 

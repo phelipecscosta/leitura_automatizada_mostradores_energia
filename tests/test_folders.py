@@ -36,7 +36,8 @@ def test_structure_matches_spec(tmp_path) -> None:
     found = sorted(p.relative_to(tmp_path / "lote").as_posix()
                    for p in (tmp_path / "lote").rglob("*"))
     assert found == ["Aprovadas", "Rejeitadas", "Rejeitadas/Baixa qualidade",
-                     "Rejeitadas/Corrompidas", "Rejeitadas/Múltiplos",
+                     "Rejeitadas/Corrompidas", "Rejeitadas/Função incorreta",
+                     "Rejeitadas/Múltiplos",
                      "Rejeitadas/Não listada", "Rejeitadas/Outros", "Verificar"]
 
 

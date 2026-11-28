@@ -83,3 +83,62 @@ def test_parameters_check_lists_problems(api_env, tmp_path) -> None:
 def test_open_control_without_a_run_is_false(api_env) -> None:
     api, _, _ = api_env
     assert api.open_control() is False
+
+
+class FakeWindow:
+    """Janela falsa: devolve o caminho escolhido e guarda a pasta inicial pedida."""
+
+    def __init__(self, answer):
+        self.answer, self.directories = answer, []
+
+    def create_file_dialog(self, kind, directory="", **kwargs):
+        self.directories.append(directory)
+        return (self.answer,)
+
+
+def test_dialogs_open_in_the_last_folder_used(tmp_path) -> None:
+    photos = tmp_path / "fotos"
+    photos.mkdir()
+    from meter_reader.ui.folder_dialog import FolderDialogError
+
+    def no_native(*args):  # força o diálogo da pywebview, também no Windows
+        raise FolderDialogError("teste")
+
+    api = Api(output_root=tmp_path / "saida", settings_dir=lambda: tmp_path / "config",
+              folder_dialog=no_native)
+    api._window = FakeWindow(str(photos))
+    assert api.pick_folder() == str(photos)
+    api._window = FakeWindow(str(photos / "BaseExtracao_20052026_Dia.csv"))
+    api.pick_extraction_file()
+    assert api._window.directories == [str(photos)]  # abriu onde estavam as fotos
+
+
+def test_brand_logo_comes_from_the_local_folder(tmp_path) -> None:
+    api = Api(output_root=tmp_path, brand_dir=lambda: tmp_path / "marca")
+    assert api.brand() == {"client_logo": None}
+    (tmp_path / "marca").mkdir()
+    (tmp_path / "marca" / "logo_cliente.png").write_bytes(b"png")
+    assert api.brand()["client_logo"] == "data:image/png;base64,cG5n"
+
+
+def test_result_view_has_groups_paths_and_total_time(api_env) -> None:
+    api, photos, out = api_env
+    api.start_analysis(str(photos), str(photos / BASE_NAME), None, False)
+    result = _wait(api)["result"]
+    groups = {g["label"]: g["count"] for g in result["groups"]}
+    assert groups == {"Aprovadas": 0, "Precisam de verificação": 2, "Rejeitadas": 2,
+                      "Não processadas (fora dos Parâmetros)": 0}
+    assert result["sheet_path"].endswith("Controle_20052026.xlsx")
+    assert result["lot_path"] == str(out / "20052026")
+    assert (result["sheet_action"], result["parameters_active"]) == ("gerada", False)
+    assert "Tempo total do lote:" in result["performance"]
+
+
+def test_duration_text() -> None:
+    from meter_reader.ui.app import duration_text
+    assert [duration_text(s) for s in (48.4, 125, 3720)] == ["48 s", "2 min 05 s", "1 h 02 min"]
+
+
+def test_show_control_without_a_run_is_false(api_env) -> None:
+    api, _, _ = api_env
+    assert api.show_control() is False

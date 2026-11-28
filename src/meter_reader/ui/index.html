@@ -2,10 +2,11 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>Leitura de medidores</title>
+<title>NeoVision</title>
 <!-- Interface do software (E12). Segue o 06_mini_design_system: tokens de cor,
      tipografia, espaçamento em múltiplos de 8, cards sem sombra e botões pill.
-     Nenhum dado do cliente neste arquivo (exceção nominal no .gitignore, D5). -->
+     Nenhum dado do cliente neste arquivo (exceção nominal no .gitignore, D5): o logo da
+     concessionária vem da pasta de configuração da máquina, pela Api (brand). -->
 <style>
   :root {
     --color-primary: #00A443;
@@ -25,7 +26,7 @@
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0;
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
     font-family: "Manrope", "Inter", "Segoe UI", sans-serif;
     font-size: 16px; line-height: 24px;
     color: var(--color-text-primary);
@@ -34,12 +35,53 @@
   header {
     background: var(--color-background);
     border-bottom: 1px solid var(--color-border);
-    padding: var(--space-5) var(--space-7);
+    padding: var(--space-4) var(--space-7);
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
   }
-  h1 { font-size: 32px; line-height: 40px; font-weight: 600; margin: 0;
+  .brand-title { text-align: center; }
+  .brand-title h1 { color: var(--color-primary); }
+  .client-logo { justify-self: end; height: 64px; width: auto; }
+  button, .viewer, .tag { user-select: none; }
+  /* Créditos: canto inferior direito (pedido do autor, T8.6) */
+  .credits-bar { display: flex; justify-content: flex-end; padding: 0 var(--space-7) var(--space-5); }
+  .credits { display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+             font-size: 12px; line-height: 16px; color: var(--color-text-secondary); }
+  .credits .powered { display: flex; align-items: center; gap: var(--space-2); }
+  .credits svg { height: 48px; width: 54px; }
+  .link { color: var(--color-primary-dark); text-decoration: underline; cursor: pointer;
+          word-break: break-all; }
+  .paths { margin: 0 0 var(--space-2); }
+  .eyebrow { font-size: 12px; line-height: 16px; font-weight: 600;
+             color: var(--color-text-primary); }
+  .meta { margin-top: var(--space-4); } .meta p { margin: 2px 0 0; }
+  /* Resumo e gráfico alinhados à direita do cartão (pedido do autor) */
+  .chart { display: flex; gap: var(--space-7); align-items: center; flex-wrap: wrap;
+           justify-content: flex-end;
+           margin-top: var(--space-4); }
+  .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+  .legend li { display: grid; grid-template-columns: 14px 1fr auto auto; gap: var(--space-3);
+               align-items: center; }
+  .legend .dot { width: 14px; height: 14px; border-radius: 50%; }
+  .legend .num { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .legend .pct { color: var(--color-text-secondary); font-size: 14px; text-align: right;
+                 min-width: 56px; font-variant-numeric: tabular-nums; }
+  .legend .sub { grid-column: 2 / -1; display: grid; grid-template-columns: 1fr auto auto;
+                 gap: 2px var(--space-3); font-size: 14px; color: var(--color-text-secondary);
+                 padding-left: var(--space-3); border-left: 2px solid var(--color-border); }
+  .summary { display: flex; flex-direction: column; gap: var(--space-4); }
+  /* Imagens lidas em destaque, numa linha só, acima do resumo (pedido do autor) */
+  .read { display: flex; align-items: baseline; gap: var(--space-3);
+          border-left: 4px solid var(--color-primary-dark); padding: var(--space-2) var(--space-4);
+          background: var(--color-background-soft); border-radius: var(--radius-sm); }
+  .read .label { font-size: 18px; font-weight: 600; }
+  .read .count { font-size: 32px; line-height: 40px; font-weight: 600; }
+  .read .percent { font-size: 14px; color: var(--color-text-secondary); }
+  .state-on { color: var(--color-primary); font-weight: 600; }
+  .state-off { color: var(--color-error); font-weight: 600; }
+  h1 { font-size: 48px; line-height: 56px; font-weight: 600; margin: 0;
        color: var(--color-primary-dark); }
   .subtitle { color: var(--color-text-secondary); margin: var(--space-2) 0 0; }
-  main { padding: var(--space-6) var(--space-7); display: grid; gap: var(--space-5);
+  main { flex: 1; padding: var(--space-6) var(--space-7); display: grid; gap: var(--space-5);
          grid-template-columns: minmax(300px, 1fr) minmax(360px, 2fr); align-items: start; }
   .card {
     background: var(--color-background);
@@ -96,7 +138,22 @@
   /* ---------- Painel de revisão (T8.5a) ---------- */
   .panel { position: fixed; inset: 0; background: var(--color-background-soft); z-index: 5;
            display: grid; grid-template-columns: minmax(0, 3fr) minmax(360px, 2fr);
-           gap: var(--space-4); padding: var(--space-4); }
+           grid-template-rows: auto minmax(0, 1fr);
+           gap: var(--space-3) var(--space-4); padding: var(--space-3) var(--space-4) var(--space-4); }
+  .panel-top { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto 1fr;
+               align-items: center; }
+  .panel-top img { height: 38px; width: auto; }
+  .panel-top h2 { margin: 0; font-size: 24px; line-height: 32px; color: var(--color-primary-dark); }
+  .panel .col.right { overflow: auto; }
+  /* Blocos mais compactos: os dois recortes, os campos e os créditos cabem em 800 px */
+  .panel .block { padding: var(--space-3) var(--space-4); gap: 4px; }
+  .panel .field input { padding: 2px 12px; }
+  .panel .annotated { line-height: 28px; }
+  /* No painel, os créditos ficam numa linha só, para caber sem rolagem em 800 px */
+  .panel .credits { margin-top: auto; flex-direction: row; align-items: center;
+                    justify-content: flex-end; gap: var(--space-3); }
+  .panel .credits svg { height: 30px; width: 34px; }
+  .panel .credits .author { font-size: 10px; line-height: 14px; }
   .panel .col { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; }
   .panel .head { background: var(--color-background); border: 1px solid var(--color-border);
                  border-radius: var(--radius-md); padding: var(--space-3) var(--space-4);
@@ -120,7 +177,7 @@
   .block { background: var(--color-background); border: 1px solid var(--color-border);
            border-radius: var(--radius-md); padding: var(--space-4);
            display: flex; flex-direction: column; gap: var(--space-2); }
-  .crop { height: 120px; flex: none; border-radius: var(--radius-sm); }
+  .crop { height: 100px; flex: none; border-radius: var(--radius-sm); }
   .unavailable { color: #C6CCC8; display: flex; align-items: center; justify-content: center;
                  height: 100%; font-size: 14px; }
   /* Valores centralizados sob o recorte: o analista só olha para cima e para baixo */
@@ -140,6 +197,18 @@
   .tag { font-size: 12px; font-style: italic; font-weight: 600; white-space: nowrap; }
   .tag.ok { color: var(--color-primary); } .tag.bad { color: var(--color-error); }
   .tag.done { color: var(--color-secondary); }
+  /* Selos no canto direito do cabeçalho: aparecer ou sumir não desloca a foto */
+  /* A coluna dos selos existe durante toda a auditoria, e os selos só ficam visíveis
+     ou invisíveis (sem sair do lugar) */
+  .panel .head { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+                 column-gap: var(--space-4); }
+  .panel .head > :not(.badges) { grid-column: 1; }
+  .badges { grid-column: 2; grid-row: 1 / span 6; display: flex; flex-direction: column;
+            align-items: flex-end; gap: var(--space-2); }
+  .badge-manual { background: var(--color-primary); color: #FFFFFF; font-weight: 600;
+                  font-size: 13px; line-height: 18px; border-radius: 6px; padding: 4px 10px; }
+  .badge-manual.off { visibility: hidden; }
+  .reason .green { color: var(--color-primary); }
   .reason { display: flex; align-items: center; gap: var(--space-2); }
   .reason .text { flex: 1; font-weight: 600; }
   .bottom { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
@@ -152,9 +221,27 @@
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<!-- Logo da CESAR School (arquivo do autor). Desenhado uma vez e reusado por <use>. -->
+<symbol id="cesar-logo" viewBox="0 0 561 500">
+<path d="M31.4976 433.748C37.7665 433.748 47.2617 436.372 53.2753 442.14C53.8777 442.712 54.6639 443.039 55.5113 442.988C56.3383 442.947 57.1245 442.579 57.6758 441.957L63.2504 435.647C64.3633 434.391 64.251 432.472 62.9952 431.349C53.1835 422.548 39.8901 419.434 31.4874 419.434C16.6728 419.434 0.724904 426.856 0.724904 443.161C0.724904 458.344 16.3461 462.805 30.2316 466.777C37.6338 468.829 48.8136 471.933 48.8136 476.436C48.8136 483.756 38.1545 485.696 32.5186 485.696C26.8827 485.696 17.6938 483.552 10.9552 477.528C9.76068 476.456 7.9331 476.497 6.78959 477.62L0.929102 483.337C0.326717 483.899 0 484.695 0 485.522C0 486.349 0.336927 487.136 0.929102 487.718C9.73005 496.212 23.1357 500.01 32.5186 500.01C47.8028 500.01 63.2811 491.914 63.2811 476.425C63.2811 460.937 47.5374 456.455 33.6315 452.524L33.315 452.442C24.759 450.063 15.0596 447.368 15.0596 443.161C15.0596 435.739 25.3921 433.758 31.4976 433.758V433.748Z" fill="#FF6002"/>
+<path d="M162.94 475.241C162.338 474.669 161.511 474.332 160.694 474.404C159.867 474.444 159.081 474.822 158.529 475.445C153.077 481.673 145.716 485.4 138.835 485.4C126.215 485.4 115.944 475.455 115.944 463.244V456.056C115.944 443.917 126.215 434.044 138.835 434.044C145.716 434.044 153.077 437.76 158.529 443.988C159.081 444.611 159.857 444.989 160.694 445.03C161.511 445.081 162.338 444.764 162.94 444.192L169.097 438.332C170.281 437.199 170.373 435.33 169.281 434.105C161.102 424.834 149.729 419.291 138.845 419.291C118.159 419.291 101.344 435.79 101.344 456.056V463.244C101.344 483.521 118.17 500.02 138.845 500.02C149.667 500.02 161.041 494.548 169.27 485.379C170.373 484.154 170.302 482.265 169.107 481.132L162.95 475.261L162.94 475.241Z" fill="#FF6002"/>
+<path d="M239.157 420.455C233.164 420.455 227.048 422.323 221.688 425.703V392.143C221.688 390.458 220.32 389.09 218.635 389.09H210.13C208.446 389.09 207.078 390.458 207.078 392.143V496.958C207.078 498.642 208.446 500.01 210.13 500.01H218.635C220.32 500.01 221.688 498.652 221.688 496.968L221.831 451.656C221.831 442.508 229.601 435.075 239.147 435.075C248.693 435.075 256.616 442.518 256.616 451.656V496.958C256.616 498.642 257.984 500.01 259.669 500.01H268.021C269.705 500.01 271.073 498.642 271.073 496.958V451.656C271.073 434.749 256.453 420.455 239.137 420.455H239.157Z" fill="#FF6002"/>
+<path d="M558.013 493.18L555.379 485.41C555.113 484.624 554.541 483.981 553.796 483.634C553.051 483.276 552.193 483.246 551.417 483.532C548.079 484.777 545.271 485.39 542.81 485.39C536.317 485.39 533.55 482.49 533.55 475.69V392.132C533.55 390.448 532.182 389.08 530.497 389.08H521.992C520.308 389.08 518.939 390.448 518.939 392.132V475.69C518.939 491.138 527.638 500 542.81 500C546.404 500 550.662 498.703 555.603 497.203L556.012 497.08C556.808 496.835 557.461 496.284 557.839 495.549C558.217 494.813 558.278 493.956 558.013 493.17V493.18Z" fill="#FF6002"/>
+<path d="M348.475 419.362C359.216 419.362 369.303 423.538 376.899 431.134L395.063 449.298L413.226 431.145C420.812 423.548 430.91 419.373 441.65 419.373C443.427 419.373 444.877 420.822 444.877 422.599V430.665C444.877 432.441 443.427 433.891 441.65 433.891C434.789 433.891 428.337 436.566 423.487 441.416L405.334 459.569L423.487 477.732C428.337 482.582 434.789 485.257 441.65 485.257C455.812 485.257 467.328 473.74 467.328 459.579C467.328 457.803 468.778 456.353 470.555 456.353H478.621C480.397 456.353 481.847 457.803 481.847 459.579C481.847 481.745 463.816 499.776 441.65 499.776C430.91 499.776 420.812 495.59 413.226 488.004L395.063 469.85L376.899 488.004C369.313 495.6 359.216 499.776 348.475 499.776C326.309 499.776 308.278 481.745 308.278 459.579C308.278 437.413 326.309 419.383 348.475 419.383V419.362ZM348.475 485.237C355.336 485.237 361.788 482.562 366.638 477.712L384.791 459.549L366.638 441.385C361.788 436.535 355.336 433.871 348.475 433.871C334.314 433.871 322.797 445.387 322.797 459.549C322.797 473.71 334.314 485.226 348.475 485.226V485.237Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M35.3573 324.277C36.1026 322.991 35.7657 321.857 34.3159 320.908L31.7634 319.07C30.5484 318.223 29.4559 318.519 28.435 319.958C28.2205 320.357 27.8734 320.908 27.3935 321.572C26.9545 322.276 26.3521 322.991 25.5864 323.726C24.1059 325.39 21.8598 326.258 18.8376 326.34C15.7032 326.268 13.2834 325.165 11.5375 323.062C9.82228 320.979 8.98506 318.611 8.98506 315.987V297.925C8.98506 295.179 9.83249 292.78 11.5375 290.738C13.2834 288.716 15.7134 287.654 18.8376 287.573C20.3895 287.573 21.7577 287.777 22.9318 288.236C24.0447 288.818 24.9738 289.482 25.6987 290.186C26.4644 290.85 27.0668 291.565 27.5059 292.341C27.9653 293.004 28.2716 293.607 28.4247 294.178C29.3641 295.424 30.4769 295.618 31.7532 294.73L34.4282 292.8C35.1225 292.269 35.5002 291.667 35.5819 290.962C35.5819 290.38 35.4287 289.849 35.1429 289.41C34.7345 288.124 33.3153 286.215 30.8751 283.631C29.6806 282.519 28.0878 281.528 26.0867 280.732C24.0549 279.956 21.6454 279.578 18.8376 279.578C13.3243 279.65 8.88297 281.487 5.55453 285.071C2.13421 288.634 0.418945 292.933 0.418945 297.997V315.966C0.418945 320.959 2.13421 325.227 5.53411 328.78C8.88297 332.394 13.3039 334.252 18.8172 334.324C21.5433 334.252 23.9324 333.813 25.9642 332.996C27.9653 332.22 29.5989 331.291 30.8649 330.178C32.2126 329.045 33.2438 327.902 33.9789 326.768C34.6324 325.727 35.0918 324.89 35.3471 324.267L35.3573 324.277ZM167.412 299.14C167.341 294.066 165.666 289.768 162.399 286.215C159.132 282.641 154.67 280.803 149.004 280.722C143.531 280.793 139.09 282.631 135.721 286.215C132.3 289.778 130.585 294.076 130.585 299.14V317.11C130.585 322.113 132.29 326.37 135.721 329.923C139.08 333.538 143.521 335.396 149.004 335.467C153.69 335.396 157.478 334.314 160.398 332.21C161.879 331.148 163.104 330.066 164.084 328.974C165.023 327.84 165.85 326.717 166.544 325.655C166.912 325.125 167.106 324.543 167.106 323.879C167.024 323.256 166.647 322.664 165.952 322.153L163.492 320.316C162.971 319.877 162.44 319.693 161.858 319.764C161.164 319.836 160.592 320.183 160.163 320.765C159.244 322.133 157.897 323.562 156.11 325.084C154.262 326.595 151.883 327.391 148.963 327.473C145.829 327.401 143.409 326.299 141.694 324.175C139.988 322.092 139.141 319.724 139.141 317.079V314.333C139.141 312.648 139.968 311.811 141.602 311.811H162.491C165.697 311.811 167.331 310.147 167.412 306.828V299.12V299.14ZM158.856 301.887C158.856 303.551 158.029 304.388 156.396 304.388H141.602C139.968 304.388 139.141 303.551 139.141 301.887V299.14C139.141 296.363 140.009 293.954 141.714 291.912C143.429 289.849 145.869 288.787 148.994 288.716C152.128 288.787 154.568 289.849 156.273 291.912C157.989 293.954 158.846 296.363 158.846 299.14V301.887H158.856ZM297.538 317.314C297.456 312.015 295.649 308.094 292.075 305.552C288.553 303.071 284.234 301.744 279.099 301.591C278.884 301.662 277.383 301.284 274.637 300.437C273.422 299.978 272.431 299.263 271.635 298.262C270.635 297.374 270.155 296.128 270.155 294.536C270.155 293.076 270.788 291.565 272.054 289.951C273.34 288.359 275.688 287.532 279.109 287.45C281.876 287.45 284.357 288.512 286.582 290.615C287.716 291.616 288.869 291.728 290.084 290.952L292.759 289.002C294.066 288.052 294.179 286.939 293.086 285.673C291.585 283.948 289.748 282.498 287.512 281.283C285.184 280.221 282.396 279.66 279.109 279.578C273.442 279.65 269.175 281.242 266.285 284.346C263.386 287.399 261.926 290.819 261.926 294.628C262.079 303.622 267.806 308.615 279.129 309.626C279.364 309.554 280.998 309.851 284.05 310.514C285.337 310.933 286.491 311.688 287.552 312.791C288.492 313.945 288.972 315.456 288.972 317.355C288.972 319.57 288.226 321.592 286.746 323.409C285.245 325.298 282.713 326.268 279.139 326.34C276.597 326.34 274.351 325.584 272.431 324.063C270.563 322.623 269.011 321.071 267.725 319.407C266.939 318.192 265.856 317.967 264.519 318.743L261.946 320.581C260.659 321.602 260.425 322.776 261.231 324.063C262.579 326.35 264.713 328.586 267.612 330.75C270.512 332.986 274.361 334.181 279.129 334.324C285.01 334.252 289.543 332.588 292.739 329.341C295.945 326.166 297.548 322.143 297.548 317.304L297.538 317.314ZM428.817 298.017C428.745 292.943 427.071 288.624 423.804 285.071C420.537 281.498 416.075 279.66 410.408 279.578C404.936 279.65 400.494 281.487 397.125 285.071C393.705 288.634 391.99 292.943 391.99 298.017V330.771C391.99 332.394 392.796 333.211 394.43 333.211H398.095C399.729 333.211 400.535 332.394 400.535 330.771V313.199C400.535 311.515 401.362 310.678 402.996 310.678H417.79C419.424 310.678 420.251 311.515 420.251 313.199V330.771C420.251 332.394 421.057 333.211 422.691 333.211H426.356C427.99 333.211 428.796 332.394 428.796 330.771V298.017H428.817ZM420.261 300.743C420.261 302.408 419.434 303.245 417.8 303.245H403.006C401.373 303.245 400.546 302.408 400.546 300.743V297.997C400.546 295.22 401.413 292.81 403.118 290.768C404.834 288.706 407.274 287.644 410.398 287.573C413.533 287.644 415.973 288.706 417.678 290.768C419.393 292.81 420.251 295.22 420.251 297.997V300.743H420.261ZM560.096 321.061C560.096 317.6 559.596 314.813 558.575 312.75C557.513 310.78 556.308 309.32 554.899 308.36C553.98 307.523 553.98 306.737 554.899 305.971C555.808 305.419 556.88 304.368 558.105 302.775C559.351 301.182 560.004 298.834 560.086 295.71C560.014 290.584 558.299 286.603 554.971 283.805C551.438 280.987 547.017 279.578 541.667 279.578C536.184 279.65 531.753 281.487 528.384 285.071C524.964 288.634 523.248 292.943 523.248 298.017V330.771C523.248 332.394 524.055 333.211 525.689 333.211H529.364C530.998 333.211 531.804 332.394 531.804 330.771V313.199C531.804 311.515 532.631 310.678 534.265 310.678H541.667C544.802 310.749 547.242 311.811 548.947 313.863C550.662 315.905 551.52 318.315 551.52 321.051V330.76C551.52 332.384 552.326 333.201 553.96 333.201H557.635C559.269 333.201 560.076 332.384 560.076 330.76V321.051L560.096 321.061ZM551.54 295.689C551.387 298.834 550.141 300.856 547.752 301.785C545.424 302.847 543.392 303.316 541.677 303.245H534.275C532.641 303.245 531.814 302.408 531.814 300.743V297.997C531.814 295.22 532.682 292.81 534.387 290.768C536.103 288.706 538.543 287.644 541.667 287.573C544.434 287.573 546.762 288.216 548.62 289.523C550.488 290.87 551.448 292.933 551.52 295.689H551.54Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M221.811 0C95.5037 10.894 0.255371 56.4302 0.255371 110.675C0.255371 173.007 125.95 223.832 280.058 223.832C434.167 223.832 559.861 172.997 559.861 110.675C559.861 56.4302 464.612 10.8838 338.306 0V5.21727C403.69 13.0585 450.594 42.606 450.594 66.7218C450.594 97.5353 373.989 122.672 280.068 122.672C186.147 122.672 109.542 97.5353 109.542 66.7218C109.542 42.6162 156.436 14.4266 221.831 6.5854V0H221.811Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M255.524 13.3955C203.178 17.408 163.706 34.1931 163.706 54.1943C163.706 77.1666 215.797 95.9018 279.66 95.9018C343.523 95.9018 395.614 77.1666 395.614 54.1943C395.614 34.2033 356.143 17.4182 303.796 13.3955V18.6128C330.893 21.5022 350.333 29.1086 350.333 37.9912C350.333 49.3446 318.59 58.6152 279.66 58.6152C240.73 58.6152 208.987 49.3548 208.987 37.9912C208.987 29.1086 228.427 21.5022 255.524 18.6128V13.3955Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M86.7437 331.057C86.7437 329.974 86.223 329.413 85.1918 329.372H82.8639C81.8327 329.413 81.312 329.974 81.312 331.057V332.649C81.312 333.711 81.8327 334.263 82.8639 334.303H85.1918C86.223 334.263 86.7437 333.711 86.7437 332.649V331.057Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M217.727 330.985C217.727 329.903 217.206 329.341 216.175 329.3H213.847C212.816 329.341 212.295 329.903 212.295 330.985V332.578C212.295 333.639 212.816 334.191 213.847 334.232H216.175C217.206 334.191 217.727 333.639 217.727 332.578V330.985Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M347.76 331.128C347.76 330.046 347.249 329.484 346.208 329.443H343.88C342.849 329.484 342.328 330.046 342.328 331.128V332.721C342.328 333.783 342.849 334.334 343.88 334.375H346.208C347.239 334.334 347.76 333.783 347.76 332.721V331.128Z" fill="#FF6002"/>
+<path fill-rule="evenodd" clip-rule="evenodd" d="M477.916 331.016C477.916 329.933 477.395 329.372 476.364 329.331H474.036C473.005 329.372 472.484 329.933 472.484 331.016V332.608C472.484 333.67 473.005 334.222 474.036 334.262H476.364C477.395 334.222 477.916 333.67 477.916 332.608V331.016Z" fill="#FF6002"/>
+</symbol>
+</svg>
 <header>
-  <h1>Leitura de medidores</h1>
-  <p class="subtitle">Confira as leituras das fotos de um lote em poucos cliques.</p>
+  <div></div>
+  <div class="brand-title"><h1>NeoVision</h1></div>
+  <img id="client-logo" class="client-logo hidden" alt="Logo da concessionária">
 </header>
 <main>
   <section class="card">
@@ -177,23 +264,53 @@
 
   <section id="result" class="card wide hidden" aria-live="polite">
     <h2 id="result-title">Processamento concluído</h2>
-    <p id="result-sheet" class="muted"></p>
-    <div id="cards" class="cards"></div>
-    <p id="result-notes" class="muted"></p>
+    <p class="paths">Arquivos movidos e salvos em: <a id="lot-link" class="link"></a></p>
+    <p class="paths">Planilha de controle <span id="sheet-action">gerada</span> no endereço:
+      <a id="sheet-path" class="link" title="Abre a pasta com a planilha selecionada"></a></p>
+    <div class="chart">
+      <div class="summary">
+        <div class="read"><span class="label">Imagens lidas</span>
+          <span class="count" id="read-count"></span><span class="percent">100%</span></div>
+        <ul id="legend" class="legend"></ul>
+      </div>
+      <svg id="donut" viewBox="0 0 200 200" width="260" height="260" role="img"
+           aria-label="Resultado do processamento"></svg>
+    </div>
+    <div class="meta"><div id="barrier" class="eyebrow">Barreira de segurança</div>
+      <p id="result-notes" class="muted"></p></div>
+    <div class="meta"><div class="eyebrow">Perfil do hardware</div>
+      <p id="result-performance" class="muted"></p></div>
     <p id="result-warning" class="notice hidden"></p>
-    <p id="result-performance" class="muted"></p>
     <div class="row">
       <button id="open-sheet" class="secondary">Abrir a planilha de controle</button>
       <button id="review" class="primary hidden">Iniciar verificação manual pendente</button>
     </div>
   </section>
 </main>
+<footer class="credits-bar">
+  <div class="credits">
+    <div class="powered"><span>Powered by</span>
+      <svg role="img" aria-label="CESAR School"><use href="#cesar-logo"></use></svg></div>
+    <div class="author">Phelipe C. S. Costa - pcsc@cesar.school</div>
+  </div>
+</footer>
 
 <section id="panel" class="panel hidden" aria-label="Verificação manual">
+  <div class="panel-top">
+    <div><img id="p-client-logo" class="hidden" alt="Logo da concessionária"></div>
+    <h2 id="p-title">Verificação</h2>
+    <div></div>
+  </div>
   <div class="col">
     <div class="head">
+      <div id="p-badges" class="badges hidden">
+        <div id="p-manual" class="badge-manual off">Aprovada mediante verificação manual</div>
+        <div id="p-audited" class="badge-manual off">Auditada</div>
+      </div>
       <div><b>Foto:</b> <span id="p-photo"></span> <span class="muted" id="p-lot"></span></div>
+      <div id="p-audit-note" class="muted hidden">Fila em ordem crescente de confiança: as fotos mais críticas vêm primeiro.</div>
       <div><b>Fila:</b> <span id="p-queue"></span></div>
+      <div><b>Confiança:</b> <span id="p-confidence"></span></div>
       <div><b>Tipo detectado:</b> <span id="p-type"></span></div>
       <div id="p-altered" class="error hidden"><b>Arquivo alterado após o processamento.</b>
         A foto não é a mesma que o software leu.</div>
@@ -205,7 +322,7 @@
       <span class="muted">Realce: <b id="p-mode">Original</b> (espaço muda)</span>
     </div>
   </div>
-  <div class="col">
+  <div class="col right">
     <div class="block">
       <div class="reason">
         <span class="text" id="p-reason"></span>
@@ -234,6 +351,12 @@
       <button id="p-next" class="primary" title="Registra a conferência desta foto e segue para a próxima">Validar</button>
       <button id="p-save" class="secondary">Salvar e encerrar</button>
       <button id="p-help" class="secondary small">Ajuda</button>
+      <button id="p-exit" class="secondary small" title="Sair (Esc)">Sair</button>
+    </div>
+    <div class="credits">
+      <div class="powered"><span>Powered by</span>
+        <svg role="img" aria-label="CESAR School"><use href="#cesar-logo"></use></svg></div>
+      <div class="author">Phelipe C. S. Costa - pcsc@cesar.school</div>
     </div>
   </div>
 </section>
@@ -306,7 +429,13 @@
     $("progress").classList.toggle("hidden", !on);
   }
 
-  window.addEventListener("pywebviewready", () => {
+  window.addEventListener("pywebviewready", async () => {
+    const brand = await api().brand();
+    for (const id of ["client-logo", "p-client-logo"]) {
+      if (!brand.client_logo) continue;
+      $(id).src = brand.client_logo;
+      $(id).classList.remove("hidden");
+    }
     setStatus("Pronto. Escolha uma ação.");
     $("analyze").disabled = false;
     $("audit").disabled = false;
@@ -415,20 +544,64 @@
   // ------------------------------------------------------------------
   // Feedback do processamento (spec 2.4, ação 6)
   // ------------------------------------------------------------------
+  const GROUP_COLORS = { ok: "#00A443", review: "#FF9C1A", rejected: "#66706A", skipped: "#C6CCC8" };
+
+  // Rosca do resultado: 4 grupos (design system, item 25); a legenda traz os números
+  function drawDonut(groups) {
+    const total = groups.reduce((sum, g) => sum + g.count, 0);
+    const r = 80, c = 2 * Math.PI * r;
+    let offset = 0, arcs = "";
+    for (const g of groups) {
+      if (!g.count) continue;
+      const len = (g.count / total) * c;
+      arcs += `<circle cx="100" cy="100" r="${r}" fill="none" stroke="${GROUP_COLORS[g.kind]}"
+        stroke-width="36" stroke-dasharray="${len} ${c - len}" stroke-dashoffset="${-offset}"
+        transform="rotate(-90 100 100)"></circle>`;
+      offset += len;
+    }
+    const ok = groups.find((g) => g.kind === "ok");
+    $("donut").innerHTML = (arcs || `<circle cx="100" cy="100" r="${r}" fill="none" stroke="#ECEFEC" stroke-width="36"></circle>`)
+      + `<text x="100" y="98" text-anchor="middle" font-size="28" font-weight="600" fill="#1E2822">${ok.percent}</text>`
+      + `<text x="100" y="120" text-anchor="middle" font-size="13" fill="#66706A">aprovadas</text>`;
+    $("legend").replaceChildren(...groups.map((g) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="dot"></span><span class="lbl"></span><span class="num"></span><span class="pct"></span>';
+      li.querySelector(".dot").style.background = GROUP_COLORS[g.kind];
+      li.querySelector(".lbl").textContent = g.label;
+      li.querySelector(".num").textContent = g.count_text;
+      li.querySelector(".pct").textContent = g.percent;
+      if (g.parts.length) {
+        const sub = document.createElement("div");
+        sub.className = "sub";
+        for (const p of g.parts) for (const text of [p.label, p.count_text, p.percent]) {
+          const span = document.createElement("span");
+          span.textContent = text;
+          sub.appendChild(span);
+        }
+        li.appendChild(sub);
+      }
+      return li;
+    }));
+  }
+
+  let lastResult = null;
   function showResult(r) {
+    lastResult = r;
     setStatus(r.message);
     $("result-title").textContent = r.message;
-    $("result-sheet").textContent = r.sheet;
-    $("cards").replaceChildren(...r.cards.map((c) => {
-      const el = document.createElement("div");
-      el.className = "kpi " + c.kind;
-      el.innerHTML = '<div class="count"></div><div class="percent"></div><div class="label"></div>';
-      el.querySelector(".count").textContent = c.count;
-      el.querySelector(".percent").textContent = c.percent;
-      el.querySelector(".label").textContent = c.label;
-      return el;
+    $("lot-link").textContent = r.lot_path;
+    $("sheet-path").textContent = r.lot_path;  // a pasta; o clique seleciona a planilha nela
+    $("sheet-action").textContent = r.sheet_action;
+    $("read-count").textContent = r.total;
+    drawDonut(r.groups);
+    // Estado da barreira: "ativa" em verde, "desativada" em vermelho
+    $("result-notes").replaceChildren(...r.notes.flatMap((note, i) => {
+      const [head, ...rest] = note.split(": ");
+      const state = document.createElement("span");
+      state.className = r.parameters_active ? "state-on" : "state-off";
+      state.textContent = rest.join(": ");
+      return [...(i ? [" · "] : []), `${head}: `, state];
     }));
-    $("result-notes").textContent = r.notes.join(" · ");
     $("result-warning").textContent = r.warning;
     $("result-warning").classList.toggle("hidden", !r.warning);
     $("result-performance").textContent = r.performance;
@@ -437,8 +610,15 @@
     refreshPending();
   }
 
-  $("open-sheet").addEventListener("click", async () => {
+  const openSheet = async () => {
     if (!(await api().open_control())) notice("Planilha", "Não foi possível abrir a planilha.");
+  };
+  $("open-sheet").addEventListener("click", openSheet);
+  $("sheet-path").addEventListener("click", async () => {
+    if (!(await api().show_control())) notice("Planilha", "Não foi possível abrir a pasta da planilha.");
+  });
+  $("lot-link").addEventListener("click", async () => {
+    if (!(await api().open_lot())) notice("Pasta do lote", "Não foi possível abrir a pasta.");
   });
   $("review").addEventListener("click", () => openPanel());
   $("pending").addEventListener("click", () => openPanel());
@@ -553,9 +733,22 @@
   let edits = {};  // por posição na fila: consumo, número, "não é consumo" e conferida
   const confirmedCount = () => Object.values(edits).filter((e) => e.confirmed).length;
 
+  let auditing = false;  // true: o painel está na fila da auditoria (T8.6)
+  const panelName = () => (auditing ? "auditoria" : "verificação");
+
   async function openPanel() {
-    queue = await refreshPending();
-    if (!queue.count) { await notice("Verificação manual", "Não há fotos pendentes de verificação."); return; }
+    const q = await refreshPending();
+    if (!q.count) { await notice("Verificação manual", "Não há fotos pendentes de verificação."); return; }
+    await startPanel(q, false);
+  }
+
+  async function startPanel(q, isAudit) {
+    queue = q;
+    auditing = isAudit;
+    $("panel").setAttribute("aria-label", isAudit ? "Auditoria" : "Verificação manual");
+    $("p-title").textContent = isAudit ? "Auditoria" : "Verificação";
+    $("p-audit-note").classList.toggle("hidden", !isAudit);
+    $("p-badges").classList.toggle("hidden", !isAudit);
     edits = {};
     if (queue.draft) {
       const go = await dialog({ title: "Revisão não salva",
@@ -582,7 +775,10 @@
     $("p-type").textContent = view.meter_type;
     $("p-altered").classList.toggle("hidden", view.altered !== true);
     $("p-mode").textContent = view.mode_label;
-    $("p-reason").textContent = view.reason;
+    showReason();
+    $("p-manual").classList.toggle("off", !(view.audit && view.verified));
+    showAudited();
+    $("p-confidence").textContent = view.confidence === null ? "não registrada" : `${view.confidence}%`;
     photoViewer.show(view.image, view.frames, keepView);
     cropC.show(view.crop_consumption, [], keepView);
     cropS.show(view.crop_serial, [], keepView);
@@ -602,6 +798,26 @@
     if (!view.consumption_ok && !e.notConsumption) $("p-consumption").focus();
     else if (!view.serial_ok) $("p-serial").focus();
     else $("p-next").focus();
+  }
+
+  // Linha do motivo; na auditoria, o que já passou por uma pessoa fica em verde
+  function showReason() {
+    if (!view.audit) { $("p-reason").textContent = view.reason; return; }
+    const parts = [view.verified ? ["Aprovada mediante verificação manual", true]
+                                 : ["Aprovada automaticamente", false]];
+    if (view.audited) parts.push([view.audited, true]);
+    $("p-reason").replaceChildren(...parts.flatMap(([text, green], i) => {
+      const span = document.createElement("span");
+      span.textContent = text;
+      if (green) span.className = "green";
+      return [...(i ? [" · "] : []), span];
+    }));
+  }
+
+  // Selo "Auditada": já auditada antes, ou validada agora na auditoria (pedido do autor)
+  function showAudited() {
+    const now = auditing && edits[index] && edits[index].confirmed;
+    $("p-audited").classList.toggle("off", !(view && view.audit && (view.audited || now)));
   }
 
   // Fila: a posição da foto na pilha, e quantas já foram validadas
@@ -670,9 +886,10 @@
                                 buttons: [{ label: "Ok", value: true }] }); return; }
     showQueue();
     showTags();
+    showAudited();
     if (confirmedCount() >= queue.count) {
-      const choice = await dialog({ title: "Verificação manual",
-        text: "Todas as imagens pendentes foram revisadas.",
+      const choice = await dialog({ title: auditing ? "Auditoria" : "Verificação manual",
+        text: auditing ? "Todas as fotos da fila foram auditadas." : "Todas as imagens pendentes foram revisadas.",
         buttons: [{ label: "Salvar e encerrar", value: "save" },
                   { label: "Continuar revisando", value: "stay" }] });
       if (choice === "save") await savePanel();
@@ -695,9 +912,18 @@
   }
   $("p-reset").addEventListener("click", resetImage);
 
+  function hidePanel() {
+    $("panel").classList.add("hidden");
+    refreshPending();
+  }
   async function closePanel() {
     await persist(false);
-    const choice = await dialog({ title: "Sair da verificação",
+    if (!confirmedCount()) {  // só olhou: sai sem perguntar e sem guardar rascunho
+      await api().review_discard();
+      hidePanel();
+      return;
+    }
+    const choice = await dialog({ title: `Sair da ${panelName()}`,
       text: "Deseja salvar as conferências feitas?",
       buttons: [{ label: "Salvar e encerrar", value: "save" },
                 { label: "Sair sem salvar (modificações não serão salvas)", value: "quit" },
@@ -705,26 +931,35 @@
     if (choice === "save") return savePanel();
     if (choice === "quit") {
       await api().review_discard();
-      $("panel").classList.add("hidden");
-      refreshPending();
+      hidePanel();
     }
   }
+  $("p-exit").addEventListener("click", closePanel);
 
   async function savePanel() {
     await persist(false);
     const n = confirmedCount();
     if (!n) { await notice("Salvar e encerrar", "Nenhuma foto foi validada. Clique em Validar em cada foto conferida."); return; }
     const sure = await dialog({ title: "Salvar e encerrar",
-      text: `As conferências de ${n} foto(s) serão gravadas de forma permanente na planilha de controle, e as fotos aprovadas serão movidas para Aprovadas. Deseja confirmar?`,
+      text: auditing
+        ? `As auditorias de ${n} foto(s) serão gravadas de forma permanente na planilha de controle. As fotos continuam em Aprovadas, exceto as marcadas como função que não é consumo, que vão para Rejeitadas\\Função incorreta. Deseja confirmar?`
+        : `As conferências de ${n} foto(s) serão gravadas de forma permanente na planilha de controle. As fotos aprovadas vão para Aprovadas, e as marcadas como função que não é consumo, para Rejeitadas\\Função incorreta. Deseja confirmar?`,
       buttons: [{ label: "Sim", value: true }, { label: "Não", value: false }] });
     if (!sure) return;
     const result = await commitWithWait();
     if (!result) return;  // cancelado durante a espera: o rascunho continua
     $("panel").classList.add("hidden");
     await refreshPending();
+    if (auditing) {
+      await notice("Gravação concluída",
+        `${result.confirmed} foto(s) confirmada(s); ${result.corrected} corrigida(s)` +
+        (result.rejected ? `; ${result.rejected} movida(s) para Rejeitadas\\Função incorreta (função que não é consumo)` : "") +
+        (result.missing ? `; ${result.missing} não estava(m) mais em Aprovadas` : "") + ".");
+      return;
+    }
     await notice("Gravação concluída",
       `${result.approved} foto(s) aprovada(s) e movida(s) para Aprovadas` +
-      (result.not_consumption ? `; ${result.not_consumption} marcada(s) como função que não é consumo` : "") +
+      (result.not_consumption ? `; ${result.not_consumption} movida(s) para Rejeitadas\\Função incorreta (função que não é consumo)` : "") +
       (result.missing ? `; ${result.missing} não estava(m) mais em Verificar` : "") + ".");
   }
 
@@ -760,11 +995,18 @@
   }
   $("p-save").addEventListener("click", savePanel);
   $("p-help").addEventListener("click", () => dialog({
-    title: "Ajuda da verificação",
-    text: "Confira o consumo e o número do medidor na foto. Os campos marcados \"Revisar\" "
-      + "levaram a foto à verificação. Corrija o que estiver errado e clique em Validar: "
-      + "só as fotos validadas são gravadas no \"Salvar e encerrar\", e os campos delas "
-      + "passam a mostrar \"Revisado\". "
+    title: `Ajuda da ${panelName()}`,
+    text: (auditing
+      ? "Confira na foto os valores aprovados. A fila começa pelas aprovadas automaticamente, "
+        + "da menor para a maior confiança; depois vêm as aprovadas numa verificação manual. "
+        + "As já auditadas podem ser auditadas de novo. "
+        + "Corrija o que estiver errado e clique em Validar: sem mudança, a foto fica "
+        + "\"Auditada - confirmada\"; com mudança, \"Auditada - corrigida\", e o campo mudado "
+        + "passa a mostrar \"Revisado\". Só as fotos validadas são gravadas no \"Salvar e encerrar\". "
+      : "Confira o consumo e o número do medidor na foto. Os campos marcados \"Revisar\" "
+        + "levaram a foto à verificação. Corrija o que estiver errado e clique em Validar: "
+        + "só as fotos validadas são gravadas no \"Salvar e encerrar\", e os campos delas "
+        + "passam a mostrar \"Revisado\". ")
       + "Molduras: amarela, visor de ciclométrico; azul, visor digital; verde, número de série.",
     list: ["Enter ou Tab: próximo campo; no último, Validar",
            "Seta direita: avançar sem conferir; seta esquerda ou Backspace: voltar",
@@ -772,7 +1014,7 @@
            "R: reset do zoom, do pan e do realce",
            "Caps Lock: liga e desliga as molduras",
            "Roda do mouse: zoom; arrastar: mover a imagem",
-           "Esc: sai do campo; fora de um campo, sai da verificação"],
+           "Esc: sai do campo; fora de um campo, o mesmo que Sair"],
     buttons: [{ label: "Fechar", value: true }] }));
 
   // Teclas do painel (interpretações 2 e 6 da ET8)
@@ -798,8 +1040,26 @@
     else if (e.key === "ArrowRight") { e.preventDefault(); await go(1); }
     else if (e.key === "r" || e.key === "R") await resetImage();
   });
-  $("audit").addEventListener("click", () => notice("Auditar",
-    "A auditoria entra numa próxima tarefa (T8.6)."));
+  // ------------------------------------------------------------------
+  // Auditar (spec 2.4, ação 9; T8.6): um lote por vez (S-a), no mesmo painel
+  // ------------------------------------------------------------------
+  $("audit").addEventListener("click", async () => {
+    const r = await api().audit_lots();
+    if (r.error) { await notice("Auditar", r.error); return; }
+    if (!r.lots.length) { await notice("Auditar", "Não há fotos aprovadas a auditar."); return; }
+    let lot = r.lots[0].lot;
+    if (r.lots.length > 1) {
+      lot = await dialog({ title: "Auditar", text: "Escolha o lote a auditar.",
+        buttons: r.lots.map((l) => ({ label: `Lote ${l.label} (${l.count} aprovada(s), ${l.audited} auditada(s))`, value: l.lot })) });
+      if (!lot) return;
+    }
+    const q = await api().audit_open(lot);
+    if (q.warnings.length)
+      await dialog({ title: "Auditar", text: "Avisos sobre o lote:", list: q.warnings,
+                     buttons: [{ label: "Ok", value: true }] });
+    if (!q.count) { await notice("Auditar", "Não há fotos aprovadas a auditar neste lote."); return; }
+    await startPanel(q, true);
+  });
 </script>
 </body>
 </html>
