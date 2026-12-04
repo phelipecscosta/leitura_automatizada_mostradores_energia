@@ -10,18 +10,25 @@
 ; Instala por usuário, sem administrador (I-a). O desinstalador preserva as Imagens
 ; processadas e a pasta de configuração.
 ;
-; [Dados sensíveis] Com o logo do cliente (L-a'), o instalador gerado em build/instalador
-; vai só para o repositório privado de entrega (R-b), nunca para os Releases do produto.
+; [Dados sensíveis] Duas versões (E-b): sem /DLOGO, o instalador neutro, publicado nos
+; Releases do produto para a banca; com /DLOGO, o instalador do cliente
+; (NeoVision-<versão>-instalador-cliente.exe), entregue só pelo drive, compartilhado com
+; os e-mails do cliente, e nunca publicado.
 ;
-; Compilação (ver T9.6): ISCC /DLOGO=<arquivo do logo> /DLOGOEXT=<.png|.jpg|.svg>
+; Compilação (ver T9.6 e T9.R): ISCC [/DLOGO=<arquivo do logo> /DLOGOEXT=<.png|.jpg|.svg>]
 ;                             /DVERSAO=<versão do pyproject> packaging\neovision.iss
 ; Opção escondida para os ensaios (T9.7): NeoVision-<versão>-instalador.exe /PERFIL=cpu
 
 #ifndef VERSAO
   #define VERSAO "0.1.0"
 #endif
-#if !Defined(LOGO) || !Defined(LOGOEXT)
-  #error Informe o logo do cliente: /DLOGO=<arquivo> /DLOGOEXT=<extensão com ponto>
+#ifdef LOGO
+  #ifndef LOGOEXT
+    #error Informe também a extensão do logo: /DLOGOEXT=<extensão com ponto>
+  #endif
+  #define SAIDA "NeoVision-" + VERSAO + "-instalador-cliente"
+#else
+  #define SAIDA "NeoVision-" + VERSAO + "-instalador"
 #endif
 #define SRC "..\build\NeoVision"
 #define TORCH_INDEX "https://download.pytorch.org/whl/"
@@ -43,7 +50,7 @@ WizardStyle=modern
 SetupLogging=yes
 LicenseFile={#SRC}\LICENSE.txt
 OutputDir=..\build\instalador
-OutputBaseFilename=NeoVision-{#VERSAO}-instalador
+OutputBaseFilename={#SAIDA}
 UninstallDisplayName=NeoVision
 UninstallDisplayIcon={app}\python\NeoVision.exe
 SetupIconFile={#SRC}\neovision.ico
@@ -60,7 +67,9 @@ Type: filesandordirs; Name: "{app}\python"
 
 [Files]
 Source: "{#SRC}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef LOGO
 Source: "{#LOGO}"; DestDir: "{localappdata}\Leitura de Medidores\marca"; DestName: "logo_cliente{#LOGOEXT}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{autoprograms}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Comment: "Leitura automatizada de medidores de energia"
