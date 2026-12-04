@@ -13,7 +13,7 @@ instalação, do índice oficial do PyTorch, na variante de CPU ou de CUDA.
 | --- | --- | --- |
 | bottle | 0.13.4 | MIT License |
 | cffi | 2.1.1 | MIT-0 |
-| clr_loader | 0.3.1 | não declarada: conferir |
+| clr_loader | 0.3.1 | MIT (conferida no repositório do projeto; spec 4.2) |
 | et_xmlfile | 2.0.0 | MIT License |
 | filelock | 3.32.3 | MIT |
 | fsspec | 2026.7.0 | BSD-3-Clause |

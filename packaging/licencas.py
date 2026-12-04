@@ -32,8 +32,14 @@ def pinned() -> list[tuple[str, str]]:
     return found
 
 
+# Pacotes que não declaram a licença nos metadados, conferida no repositório do projeto
+CHECKED = {"clr_loader": "MIT (conferida no repositório do projeto; spec 4.2)"}
+
+
 def license_of(name: str) -> str:
     """Licença declarada pelo pacote: License-Expression, classificador ou License."""
+    if name in CHECKED:
+        return CHECKED[name]
     try:
         meta = distribution(name).metadata
     except PackageNotFoundError:
