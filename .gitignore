@@ -119,3 +119,6 @@ desktop.ini
 # ---------------------------------------------------------------------
 # Página da interface, sem dados do cliente (D5, ET8)
 !/src/meter_reader/ui/index.html
+
+# Ícone do programa, desenho do autor, sem dados do cliente (I-2, ET9)
+!/packaging/neovision_icone.png

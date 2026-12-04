@@ -32,6 +32,8 @@ GITIGNORE_CASES = [
     ("src/meter_reader/ui/index.html", False),    # exceção aprovada (D5)
     ("src/meter_reader/ui/outra.html", True),     # a exceção vale só para o nome exato
     ("src/meter_reader/index.html", True),        # e só para o caminho exato
+    ("packaging/neovision_icone.png", False),     # exceção aprovada (ícone, ET9)
+    ("packaging/outra_imagem.png", True),         # a exceção vale só para o nome exato
 ]
 
 # Extensões que nunca podem estar versionadas, nem com "git add -f"
@@ -48,6 +50,7 @@ FORBIDDEN_SUFFIXES = {
 # Exceções aprovadas, com o caminho exato (instruções 6.2); as mesmas do .gitignore
 ALLOWED_EXCEPTIONS = {
     PurePosixPath("src/meter_reader/ui/index.html"),  # página da interface (D5)
+    PurePosixPath("packaging/neovision_icone.png"),   # ícone do programa (ET9)
 }
 
 

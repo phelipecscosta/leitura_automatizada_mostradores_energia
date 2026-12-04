@@ -3,12 +3,13 @@
 Resultado em build/NeoVision/ (ignorada pelo Git):
 
     python/            Python 3.11.4 embutido (o mesmo do desenvolvimento), com as
-                       dependências comuns e o pacote do produto em Lib/site-packages
+                       dependências comuns e o pacote do produto em Lib/site-packages,
+                       e o NeoVision.exe (pythonw.exe com o ícone do programa)
     modelos/           os três pesos, baixados dos Releases e conferidos pelo SHA-256
                        fixado no código (P-a)
     instalacao/        os travamentos do torch, usados pelo instalador para baixar a
                        variante da máquina (V-b)
-    LICENSE.txt, versao.txt
+    LICENSE.txt, versao.txt, neovision.ico
 
 O torch não entra na pasta: o instalador o baixa (V-b). Para testar a pasta sem o
 instalador, --testar cpu (ou cu126) faz uma cópia em build/teste_<variante>/,
@@ -43,6 +44,13 @@ PYTHON_URL = (f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
               f"python-{PYTHON_VERSION}-embed-amd64.zip")
 # Fixado depois da primeira montagem (confiança no primeiro download, por HTTPS)
 PYTHON_EMBED_SHA256 = "126802ff9fe787b961ae4d877262e6d6ce807d636295ef429c02e4dfd3e48041"
+
+# Ícone do programa (exceção nominal no .gitignore; desenho do autor, sem dado do cliente)
+ICON_SOURCE = PACKAGING / "neovision_icone.png"
+ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+# rcedit (MIT, projeto Electron): grava o ícone e a descrição no NeoVision.exe
+RCEDIT_URL = "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
+RCEDIT_SHA256 = "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
 
 RELEASE_URL = ("https://github.com/phelipecscosta/leitura_automatizada_mostradores_energia/"
                "releases/download/modelos-v1/{name}")
@@ -136,7 +144,26 @@ def build() -> None:
             raise SystemExit(f"{name}: o arquivo do Release não corresponde ao código.")
         shutil.copy2(cached, models / name)
 
-    # 4. Travamentos do torch (o instalador baixa a variante da máquina), licença, versão
+    # 4. NeoVision.exe: cópia do pythonw.exe com o ícone e o nome do programa, para que
+    #    atalhos, barra de tarefas, título da janela e Gerenciador de Tarefas mostrem o
+    #    NeoVision, e não o Python (I-2). O Python embutido acha o python311._pth pelo
+    #    nome da DLL, então a cópia funciona como o original.
+    from PIL import Image
+    icon = APP / "neovision.ico"
+    Image.open(ICON_SOURCE).convert("RGBA").resize((256, 256), Image.LANCZOS).save(
+        icon, sizes=ICON_SIZES)
+    rcedit = download(RCEDIT_URL, CACHE / "rcedit-x64.exe")
+    rcedit_digest = sha256(rcedit)
+    if RCEDIT_SHA256 and rcedit_digest != RCEDIT_SHA256:
+        raise SystemExit("O rcedit não corresponde ao SHA-256 fixado.")
+    if not RCEDIT_SHA256:
+        print(f"AVISO: fixe RCEDIT_SHA256 = \"{rcedit_digest}\"")
+    exe = python_dir / "NeoVision.exe"
+    shutil.copy2(python_dir / "pythonw.exe", exe)
+    run(rcedit, exe, "--set-icon", icon, "--set-version-string", "FileDescription", "NeoVision",
+        "--set-version-string", "ProductName", "NeoVision")
+
+    # 5. Travamentos do torch (o instalador baixa a variante da máquina), licença, versão
     (APP / "instalacao").mkdir()
     for name in TORCH_FILES.values():
         shutil.copy2(PACKAGING / name, APP / "instalacao" / name)

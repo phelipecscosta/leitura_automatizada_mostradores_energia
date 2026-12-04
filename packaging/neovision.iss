@@ -1,0 +1,225 @@
+﻿; Instalador do NeoVision (ET9, T9.6; decisões V-b, P-a, L-a', I-a, C-a e S-a).
+;
+; Leva a pasta montada por packaging/montar.py (build/NeoVision) e, na instalação:
+;   1. confere o WebView2 e, se faltar, baixa e roda o instalador oficial da Microsoft;
+;   2. baixa o torch de CPU ou o de CUDA, conforme haja driver NVIDIA, com os hashes
+;      exigidos (V-b);
+;   3. grava o configuracao.env (pasta de saída e pesos) na pasta de configuração;
+;   4. calibra o desempenho, que serve também de teste de saúde (C-a).
+; Instala por usuário, sem administrador (I-a). O desinstalador preserva as Imagens
+; processadas e a pasta de configuração.
+;
+; [Dados sensíveis] Com o logo do cliente (L-a'), o instalador gerado em build/instalador
+; vai só para o repositório privado de entrega (R-b), nunca para os Releases do produto.
+;
+; Compilação (ver T9.6): ISCC /DLOGO=<arquivo do logo> /DLOGOEXT=<.png|.jpg|.svg>
+;                             /DVERSAO=<versão do pyproject> packaging\neovision.iss
+; Opção escondida para os ensaios (T9.7): NeoVision-<versão>-instalador.exe /PERFIL=cpu
+
+#ifndef VERSAO
+  #define VERSAO "0.1.0"
+#endif
+#if !Defined(LOGO) || !Defined(LOGOEXT)
+  #error Informe o logo do cliente: /DLOGO=<arquivo> /DLOGOEXT=<extensão com ponto>
+#endif
+#define SRC "..\build\NeoVision"
+#define TORCH_INDEX "https://download.pytorch.org/whl/"
+
+[Setup]
+AppId={{1BF8DB25-EF82-4FB6-B08F-32AF2FECAA9D}
+AppName=NeoVision
+AppVersion={#VERSAO}
+AppPublisher=Phelipe C. S. Costa (CESAR School)
+DefaultDirName={autopf}\NeoVision
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+Compression=lzma2/ultra64
+SolidCompression=yes
+WizardStyle=modern
+SetupLogging=yes
+LicenseFile={#SRC}\LICENSE.txt
+OutputDir=..\build\instalador
+OutputBaseFilename=NeoVision-{#VERSAO}-instalador
+UninstallDisplayName=NeoVision
+UninstallDisplayIcon={app}\python\NeoVision.exe
+SetupIconFile={#SRC}\neovision.ico
+
+[Languages]
+Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Criar um atalho na área de trabalho"; Flags: unchecked
+
+[InstallDelete]
+; Cada instalação começa de um Python limpo: nada de versões antigas misturadas
+Type: filesandordirs; Name: "{app}\python"
+
+[Files]
+Source: "{#SRC}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#LOGO}"; DestDir: "{localappdata}\Leitura de Medidores\marca"; DestName: "logo_cliente{#LOGOEXT}"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Comment: "Leitura automatizada de medidores de energia"
+Name: "{autodesktop}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Description: "Abrir o NeoVision"; Flags: postinstall nowait skipifsilent; Check: InstallOk
+
+[UninstallDelete]
+; O torch é instalado pelo pip, e não pelo Inno Setup: apagado aqui
+Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\instalacao"
+
+[Code]
+const
+  WebView2Key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+
+var
+  OutputPage: TInputDirWizardPage;
+  DownloadPage: TDownloadWizardPage;
+  Failed: Boolean;
+
+function InstallOk: Boolean;
+begin
+  Result := not Failed;
+end;
+
+{ WebView2 por máquina (HKLM) ou por usuário (HKCU); "0.0.0.0" é instalação removida }
+function HasVersion(Root: Integer; Key: String): Boolean;
+var
+  V: String;
+begin
+  Result := RegQueryStringValue(Root, Key, 'pv', V) and (V <> '') and (V <> '0.0.0.0');
+end;
+
+function WebView2Installed: Boolean;
+begin
+  Result := HasVersion(HKLM, 'SOFTWARE\WOW6432Node\' + WebView2Key) or
+            HasVersion(HKLM, 'SOFTWARE\' + WebView2Key) or
+            HasVersion(HKCU, 'Software\' + WebView2Key);
+end;
+
+procedure InitializeWizard;
+begin
+  OutputPage := CreateInputDirPage(wpSelectDir, 'Pasta das imagens processadas',
+    'Onde o NeoVision deve guardar os lotes analisados?',
+    'Cada lote ganha uma subpasta com as fotos separadas, a planilha de controle e ' +
+    'os arquivos do sistema. Evite pastas sincronizadas com a nuvem, como o OneDrive.',
+    False, '');
+  OutputPage.Add('');
+  OutputPage.Values[0] := GetPreviousData('PastaSaida',
+    ExpandConstant('{%USERPROFILE}\NeoVision\Imagens processadas'));
+  DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing),
+    'Baixando o componente WebView2 da Microsoft...', nil);
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'PastaSaida', OutputPage.Values[0]);
+end;
+
+{ Antes de copiar os arquivos: sem o WebView2, a janela não abre (E118) }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Code: Integer;
+begin
+  Result := True;
+  if (CurPageID = wpReady) and not WebView2Installed then
+  begin
+    DownloadPage.Clear;
+    DownloadPage.Add(WebView2Url, 'MicrosoftEdgeWebview2Setup.exe', '');
+    DownloadPage.Show;
+    try
+      try
+        DownloadPage.Download;
+        Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', '',
+             SW_HIDE, ewWaitUntilTerminated, Code);
+      except
+        Log(GetExceptionMessage);
+      end;
+    finally
+      DownloadPage.Hide;
+    end;
+    if not WebView2Installed then
+    begin
+      MsgBox('Não foi possível instalar o WebView2 da Microsoft, necessário para a ' +
+             'janela do NeoVision. Verifique a conexão com a internet e tente de novo.',
+             mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+{ cu126 com driver NVIDIA (nvcuda.dll); cpu nos demais casos; /PERFIL=cpu força }
+function TorchVariant: String;
+begin
+  Result := Lowercase(ExpandConstant('{param:PERFIL|auto}'));
+  if Result = 'auto' then
+    if FileExists(ExpandConstant('{sys}\nvcuda.dll')) then
+      Result := 'cu126'
+    else
+      Result := 'cpu';
+end;
+
+{ Roda o Python embutido, sem janela, com a saída num log na pasta instalacao }
+function RunPython(const Status, Params, LogName: String): Boolean;
+var
+  Code: Integer;
+  LogFile: String;
+begin
+  WizardForm.StatusLabel.Caption := Status;
+  WizardForm.Refresh;
+  LogFile := ExpandConstant('{app}\instalacao\') + LogName;
+  Result := Exec(ExpandConstant('{cmd}'),
+    '/C ""' + ExpandConstant('{app}\python\python.exe') + '" ' + Params +
+    ' > "' + LogFile + '" 2>&1"',
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if not Result then
+  begin
+    Failed := True;
+    MsgBox(Status + #13#10#13#10 + 'Essa etapa falhou. O registro está em:' + #13#10 +
+           LogFile + #13#10#13#10 +
+           'Verifique a conexão com a internet e execute o instalador de novo.',
+           mbError, MB_OK);
+  end;
+end;
+
+procedure WriteConfiguration;
+var
+  Dir, Models: String;
+  Lines: TArrayOfString;
+begin
+  Dir := ExpandConstant('{localappdata}\Leitura de Medidores');
+  Models := ExpandConstant('{app}\modelos\');
+  ForceDirectories(Dir);
+  ForceDirectories(OutputPage.Values[0]);
+  SetArrayLength(Lines, 5);
+  Lines[0] := '# Gravado pelo instalador do NeoVision; reinstale para mudar.';
+  Lines[1] := 'METER_READER_OUTPUT_DIR=' + OutputPage.Values[0];
+  Lines[2] := 'METER_READER_TRIAGE_ARTIFACT=' + Models + 'triagem_c4.pt';
+  Lines[3] := 'METER_READER_DETECTOR_ARTIFACT=' + Models + 'detector_s1.pt';
+  Lines[4] := 'METER_READER_READER_ARTIFACT=' + Models + 'leitor_l2-12.pt';
+  SaveStringsToUTF8File(Dir + '\configuracao.env', Lines, False);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Kind: String;
+begin
+  if CurStep <> ssPostInstall then
+    Exit;
+  Kind := TorchVariant;
+  if not RunPython('Baixando o PyTorch (' + Kind + '). Pode levar vários minutos...',
+      '-m pip install --no-deps --require-hashes --disable-pip-version-check ' +
+      '--no-warn-script-location --index-url {#TORCH_INDEX}' + Kind +
+      ' -r "' + ExpandConstant('{app}\instalacao\requisitos-torch-') + Kind + '.txt"',
+      'pip_torch.log') then
+    Exit;
+  WriteConfiguration;
+  RunPython('Ajustando o desempenho a este computador. Pode levar alguns minutos...',
+    '-m meter_reader.cli calibrar', 'calibracao.log');
+end;

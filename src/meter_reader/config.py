@@ -61,7 +61,7 @@ def _load_configuration() -> None:
     load_dotenv(find_dotenv(usecwd=True))
     installed = config_dir() / INSTALL_CONFIG_FILE
     if installed.is_file():
-        load_dotenv(installed, encoding="utf-8")
+        load_dotenv(installed, encoding="utf-8-sig")  # aceita o BOM do Inno Setup
 
 
 def _read_path(var: str) -> Path:

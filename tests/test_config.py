@@ -196,3 +196,17 @@ def test_environment_wins_over_installed(clean_output_env: Path, monkeypatch) ->
 def test_missing_configuration_message_mentions_reinstall(clean_output_env: Path) -> None:
     with pytest.raises(ConfigError, match="reinstale o NeoVision"):
         get_output_dir()
+
+
+
+def test_installed_configuration_with_bom(clean_output_env: Path, monkeypatch) -> None:
+    # O Inno Setup grava UTF-8 com BOM; sem tratá-lo, a primeira variável ficaria
+    # com um caractere invisível no nome e não seria encontrada
+    output = clean_output_env / "Imagens processadas"
+    output.mkdir()
+    settings = clean_output_env / "config"
+    settings.mkdir()
+    monkeypatch.setenv(CONFIG_DIR_VAR, str(settings))
+    (settings / INSTALL_CONFIG_FILE).write_text(f"METER_READER_OUTPUT_DIR={output}\n",
+                                                encoding="utf-8-sig")
+    assert get_output_dir() == output.resolve()
