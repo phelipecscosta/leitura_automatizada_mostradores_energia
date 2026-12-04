@@ -1,7 +1,8 @@
 ﻿; Instalador do NeoVision (ET9, T9.6; decisões V-b, P-a, L-a', I-a, C-a e S-a).
 ;
 ; Leva a pasta montada por packaging/montar.py (build/NeoVision) e, na instalação:
-;   1. confere o WebView2 e, se faltar, baixa e roda o instalador oficial da Microsoft;
+;   1. confere o WebView2 e o runtime do Visual C++ e, se faltarem, baixa e roda os
+;      instaladores oficiais da Microsoft (o do Visual C++ pede administrador, só nesse caso);
 ;   2. baixa o torch de CPU ou o de CUDA, conforme haja driver NVIDIA, com os hashes
 ;      exigidos (V-b);
 ;   3. grava o configuracao.env (pasta de saída e pesos) na pasta de configuração;
@@ -77,6 +78,8 @@ Type: filesandordirs; Name: "{app}\instalacao"
 const
   WebView2Key = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  VCRedistKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
+  VCRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
 
 var
   OutputPage: TInputDirWizardPage;
@@ -103,6 +106,19 @@ begin
             HasVersion(HKCU, 'Software\' + WebView2Key);
 end;
 
+{ Runtime do Visual C++ 2015-2022 x64, versão 14.40 ou mais recente: sem ele, o torch
+  não carrega (falha medida na máquina limpa, T9.8) }
+function VCRedistInstalled: Boolean;
+var
+  Installed, Major, Minor: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM64, VCRedistKey, 'Installed', Installed) and
+            (Installed = 1) and
+            RegQueryDWordValue(HKLM64, VCRedistKey, 'Major', Major) and
+            RegQueryDWordValue(HKLM64, VCRedistKey, 'Minor', Minor) and
+            ((Major > 14) or ((Major = 14) and (Minor >= 40)));
+end;
+
 procedure InitializeWizard;
 begin
   OutputPage := CreateInputDirPage(wpSelectDir, 'Pasta das imagens processadas',
@@ -114,7 +130,7 @@ begin
   OutputPage.Values[0] := GetPreviousData('PastaSaida',
     ExpandConstant('{%USERPROFILE}\NeoVision\Imagens processadas'));
   DownloadPage := CreateDownloadPage(SetupMessage(msgWizardPreparing),
-    'Baixando o componente WebView2 da Microsoft...', nil);
+    'Baixando componentes da Microsoft necessários ao NeoVision...', nil);
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
@@ -122,35 +138,57 @@ begin
   SetPreviousData(PreviousDataKey, 'PastaSaida', OutputPage.Values[0]);
 end;
 
-{ Antes de copiar os arquivos: sem o WebView2, a janela não abre (E118) }
+{ Antes de copiar os arquivos: sem o WebView2, a janela não abre (E118); sem o runtime
+  do Visual C++, o torch não carrega }
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Code: Integer;
+  NeedWebView2, NeedVCRedist: Boolean;
 begin
   Result := True;
-  if (CurPageID = wpReady) and not WebView2Installed then
-  begin
-    DownloadPage.Clear;
+  if CurPageID <> wpReady then
+    Exit;
+  NeedWebView2 := not WebView2Installed;
+  NeedVCRedist := not VCRedistInstalled;
+  if not (NeedWebView2 or NeedVCRedist) then
+    Exit;
+  DownloadPage.Clear;
+  if NeedWebView2 then
     DownloadPage.Add(WebView2Url, 'MicrosoftEdgeWebview2Setup.exe', '');
-    DownloadPage.Show;
+  if NeedVCRedist then
+    DownloadPage.Add(VCRedistUrl, 'vc_redist.x64.exe', '');
+  DownloadPage.Show;
+  try
     try
-      try
-        DownloadPage.Download;
+      DownloadPage.Download;
+      if NeedWebView2 then
         Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', '',
              SW_HIDE, ewWaitUntilTerminated, Code);
-      except
-        Log(GetExceptionMessage);
-      end;
-    finally
-      DownloadPage.Hide;
+      if NeedVCRedist then
+        { Única etapa que pede administrador (I-a): o Windows mostra o aviso de permissão }
+        ShellExec('runas', ExpandConstant('{tmp}\vc_redist.x64.exe'),
+                  '/install /quiet /norestart', '', SW_SHOW, ewWaitUntilTerminated, Code);
+    except
+      Log(GetExceptionMessage);
     end;
-    if not WebView2Installed then
-    begin
-      MsgBox('Não foi possível instalar o WebView2 da Microsoft, necessário para a ' +
-             'janela do NeoVision. Verifique a conexão com a internet e tente de novo.',
-             mbError, MB_OK);
-      Result := False;
-    end;
+  finally
+    DownloadPage.Hide;
+  end;
+  if not WebView2Installed then
+  begin
+    MsgBox('Não foi possível instalar o WebView2 da Microsoft, necessário para a ' +
+           'janela do NeoVision. Verifique a conexão com a internet e tente de novo.',
+           mbError, MB_OK);
+    Result := False;
+  end
+  else if not VCRedistInstalled then
+  begin
+    MsgBox('O NeoVision precisa do Microsoft Visual C++ Redistributable, que só pode ser ' +
+           'instalado com permissão de administrador, uma única vez. Aceite o aviso de ' +
+           'permissão do Windows, ou peça ao suporte de TI para instalar o "Microsoft ' +
+           'Visual C++ 2015-2022 Redistributable (x64)", e execute este instalador de novo.',
+           mbError, MB_OK);
+    Result := False;
   end;
 end;
 
@@ -166,7 +204,7 @@ begin
 end;
 
 { Roda o Python embutido, sem janela, com a saída num log na pasta instalacao }
-function RunPython(const Status, Params, LogName: String): Boolean;
+function RunPython(const Status, Params, LogName, Hint: String): Boolean;
 var
   Code: Integer;
   LogFile: String;
@@ -182,9 +220,7 @@ begin
   begin
     Failed := True;
     MsgBox(Status + #13#10#13#10 + 'Essa etapa falhou. O registro está em:' + #13#10 +
-           LogFile + #13#10#13#10 +
-           'Verifique a conexão com a internet e execute o instalador de novo.',
-           mbError, MB_OK);
+           LogFile + #13#10#13#10 + Hint, mbError, MB_OK);
   end;
 end;
 
@@ -217,9 +253,12 @@ begin
       '-m pip install --no-deps --require-hashes --disable-pip-version-check ' +
       '--no-warn-script-location --index-url {#TORCH_INDEX}' + Kind +
       ' -r "' + ExpandConstant('{app}\instalacao\requisitos-torch-') + Kind + '.txt"',
-      'pip_torch.log') then
+      'pip_torch.log',
+      'Verifique a conexão com a internet e execute o instalador de novo.') then
     Exit;
   WriteConfiguration;
   RunPython('Ajustando o desempenho a este computador. Pode levar alguns minutos...',
-    '-m meter_reader.cli calibrar', 'calibracao.log');
+    '-m meter_reader.cli calibrar', 'calibracao.log',
+    'Execute o instalador de novo. Se o erro continuar, envie esse arquivo ao suporte ' +
+    'do NeoVision.');
 end;
