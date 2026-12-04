@@ -114,3 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nPerfil: {result.profile}. Tempo total: {elapsed:.1f} s "
           f"({result.ms_per_image:.0f} ms por imagem no processamento)".replace(".", ","))
     return EXIT_OK
+
+if __name__ == "__main__":
+    # python -m meter_reader.cli: usado pelo instalador para calibrar (T9.5, C-a)
+    sys.exit(main())

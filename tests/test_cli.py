@@ -116,3 +116,18 @@ def test_invalid_parameters_stop_before_anything(configured, capsys) -> None:
     assert cli.main(_argv(photos, "--parametros", str(bad))) == cli.EXIT_INPUT
     assert "Parâmetros inválida" in capsys.readouterr().err
     assert (photos / "medidor1.jpg").exists()
+
+
+
+def test_module_entry_point_returns_exit_code(tmp_path) -> None:
+    # O instalador chama python -m meter_reader.cli (T9.5): o código de saída precisa
+    # chegar ao processo, e não ser descartado
+    import subprocess
+    import sys as _sys
+    target = tmp_path / "modelo.xlsx"
+    ok = subprocess.run([_sys.executable, "-m", "meter_reader.cli", "modelo-parametros",
+                         "--saida", str(target)], capture_output=True)
+    assert ok.returncode == 0 and target.is_file()
+    bad = subprocess.run([_sys.executable, "-m", "meter_reader.cli", "comando-inexistente"],
+                         capture_output=True)
+    assert bad.returncode != 0
