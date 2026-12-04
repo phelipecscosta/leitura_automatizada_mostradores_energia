@@ -5,12 +5,23 @@ coletadas nas rotinas de leitura de consumo de uma concessionária de energia
 do Nordeste. Ele confere a leitura registrada em campo, separa as fotos que
 não permitem leitura e organiza as que precisam de verificação humana.
 
-**Situação:** em desenvolvimento. Ainda não há versão para instalação.
+**Situação:** versão 0.1.0 (MVP), para Windows 10 e 11 de 64 bits.
+
+## Instalar e usar
+
+- **Instalador:** `NeoVision-<versão>-instalador.exe`, na página
+  [Releases](https://github.com/phelipecscosta/leitura_automatizada_mostradores_energia/releases)
+  deste repositório.
+- **[Manual de instalação](docs/manual_instalacao.md)**: requisitos, passo a passo e
+  solução de problemas.
+- **[Manual de uso](docs/manual_uso.md)**: análise de um lote, verificação manual,
+  auditoria e planilha de Parâmetros.
+- **[Licenças de terceiros](docs/licencas_terceiros.md)**.
 
 ## O que este repositório contém
 
-- O código do software entregue ao cliente, para instalação nativa no Windows
-  ou em contêiner Docker.
+- O código do software entregue ao cliente, para instalação nativa no Windows.
+  A imagem Docker fica para uma eventual entrega em nuvem.
 - O pipeline de treino dos modelos (pasta `training/`), para que cada peso
   publicado possa ser reproduzido a partir do código que o gerou.
 
@@ -20,12 +31,12 @@ não permitem leitura e organiza as que precisam de verificação humana.
   versionado. O software lê as fotos de uma pasta local, escolhida pelo
   utilizador.
 - **Pesos dos modelos.** São publicados nos Releases deste repositório e
-  baixados automaticamente na instalação.
+  embutidos no instalador na montagem, conferidos pelo SHA-256 fixado no código.
 
 ## Ambiente de desenvolvimento
 
-Estas instruções preparam o ambiente para desenvolver e treinar. A instalação
-do software pelo cliente terá instalador próprio e manual separado.
+Estas instruções preparam o ambiente para desenvolver e treinar. Para só usar o
+software, veja o [manual de instalação](docs/manual_instalacao.md).
 
 ### Requisitos
 
@@ -78,10 +89,28 @@ que a utiliza é pulado automaticamente.
 │ └── meter_reader/ pacote do produto: o que o cliente instala
 ├── tests/ testes automatizados
 ├── training/ pipeline de treino, fora do pacote instalado
-├── scripts/ utilitários, como o download de pesos
-├── packaging/ instalador para Windows e imagem Docker
-└── docs/ manuais de instalação e de uso
+├── scripts/ utilitários de desenvolvimento, como o lote sintético da janela
+├── packaging/ montagem da pasta do programa e instalador para Windows
+└── docs/ manuais de instalação e de uso e licenças de terceiros
 ```
+
+## Montar o instalador
+
+Com o ambiente de desenvolvimento pronto e o [Inno Setup](https://jrsoftware.org/isinfo.php)
+instalado:
+
+```powershell
+# Pasta do programa em build\NeoVision: Python embutido, dependências e pesos conferidos
+python packaging/montar.py
+
+# Instalador neutro em build\instalador
+$versao = (Select-String -Path pyproject.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+$iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+& $iscc.FullName "/DVERSAO=$versao" packaging\neovision.iss
+```
+
+Os travamentos de inferência (`packaging/requisitos-*.txt`) são gerados por
+`packaging/gerar_travamentos.py`, e a lista de licenças, por `packaging/licencas.py`.
 
 
 
