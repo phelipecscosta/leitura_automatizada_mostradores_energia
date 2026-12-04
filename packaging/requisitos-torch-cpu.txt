@@ -1,0 +1,6 @@
+# Gerado por packaging/gerar_travamentos.py (T9.3); não editar à mão.
+# Ambiente de inferência do instalador, Python 3.11, Windows x64.
+torch==2.14.1+cpu \
+    --hash=sha256:d14b0c8a66345b7ba43adfa86fc20d89087a0a92e440004755d49d2468ddc6e0
+torchvision==0.29.1+cpu \
+    --hash=sha256:dc630e9aa09a8ee4497e088dfabd60dbfb3b839fa35768a4f3d07e5ebd59a632
