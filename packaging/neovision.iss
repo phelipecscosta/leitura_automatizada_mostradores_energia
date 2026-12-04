@@ -259,7 +259,7 @@ begin
     Exit;
   Kind := TorchVariant;
   if not RunPython('Baixando o PyTorch (' + Kind + '). Pode levar vários minutos...',
-      '-m pip install --no-deps --require-hashes --disable-pip-version-check ' +
+      '-m pip install --no-deps --require-hashes --no-cache-dir --disable-pip-version-check ' +
       '--no-warn-script-location --index-url {#TORCH_INDEX}' + Kind +
       ' -r "' + ExpandConstant('{app}\instalacao\requisitos-torch-') + Kind + '.txt"',
       'pip_torch.log',
