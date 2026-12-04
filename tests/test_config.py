@@ -133,3 +133,66 @@ def test_reader_artifact_must_be_a_file(clean_output_env: Path, monkeypatch) -> 
         get_reader_artifact()
     artifact.write_bytes(b"x")
     assert get_reader_artifact() == artifact.resolve()
+
+
+
+# ---------------------------------------------------------------------
+# Configuração gravada pelo instalador (ET9, T9.2)
+# ---------------------------------------------------------------------
+
+from meter_reader.config import (CONFIG_DIR_VAR, INSTALL_CONFIG_FILE,  # noqa: E402
+                                 config_dir)
+
+
+def _write_installed(folder: Path, **values: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [f"{key}={value}" for key, value in values.items()]
+    (folder / INSTALL_CONFIG_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_installed_configuration_is_read(clean_output_env: Path, monkeypatch) -> None:
+    output = clean_output_env / "Imagens processadas"
+    output.mkdir()
+    settings = clean_output_env / "config"
+    monkeypatch.setenv(CONFIG_DIR_VAR, str(settings))
+    _write_installed(settings, METER_READER_OUTPUT_DIR=output)
+    assert config_dir() == settings
+    assert get_output_dir() == output.resolve()
+
+
+def test_installed_configuration_accepts_accents(clean_output_env: Path, monkeypatch) -> None:
+    # O instalador grava em UTF-8; pastas do Windows têm acentos ("Usuários", "Saída")
+    output = clean_output_env / "Usuários" / "Saída"
+    output.mkdir(parents=True)
+    settings = clean_output_env / "config"
+    monkeypatch.setenv(CONFIG_DIR_VAR, str(settings))
+    _write_installed(settings, METER_READER_OUTPUT_DIR=output)
+    assert get_output_dir() == output.resolve()
+
+
+def test_dev_env_file_wins_over_installed(clean_output_env: Path, monkeypatch) -> None:
+    # Prioridade: ambiente > .env da pasta de execução > configuracao.env
+    dev, installed = clean_output_env / "dev", clean_output_env / "instalado"
+    dev.mkdir()
+    installed.mkdir()
+    (clean_output_env / ".env").write_text(f"METER_READER_OUTPUT_DIR={dev}\n", encoding="utf-8")
+    settings = clean_output_env / "config"
+    monkeypatch.setenv(CONFIG_DIR_VAR, str(settings))
+    _write_installed(settings, METER_READER_OUTPUT_DIR=installed)
+    assert get_output_dir() == dev.resolve()
+
+
+def test_environment_wins_over_installed(clean_output_env: Path, monkeypatch) -> None:
+    env_dir, installed = clean_output_env / "ambiente", clean_output_env / "instalado"
+    env_dir.mkdir()
+    installed.mkdir()
+    settings = clean_output_env / "config"
+    monkeypatch.setenv(CONFIG_DIR_VAR, str(settings))
+    _write_installed(settings, METER_READER_OUTPUT_DIR=installed)
+    monkeypatch.setenv(OUTPUT_DIR_VAR, str(env_dir))
+    assert get_output_dir() == env_dir.resolve()
+
+
+def test_missing_configuration_message_mentions_reinstall(clean_output_env: Path) -> None:
+    with pytest.raises(ConfigError, match="reinstale o NeoVision"):
+        get_output_dir()

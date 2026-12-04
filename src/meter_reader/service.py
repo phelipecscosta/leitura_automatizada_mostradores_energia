@@ -25,7 +25,6 @@ import importlib.metadata
 import itertools
 import json
 import os
-import sys
 import tempfile
 import threading
 import time
@@ -40,7 +39,8 @@ import torch
 from PIL import Image
 
 from meter_reader import folders, history, machine
-from meter_reader.config import inside_data_dir
+# config_dir e CONFIG_DIR_VAR moram em config.py (T9.2) e seguem importáveis por aqui
+from meter_reader.config import CONFIG_DIR_VAR, config_dir, inside_data_dir  # noqa: F401
 from meter_reader.contracts import ControlRow
 from meter_reader.control_sheet import (PARAMETERS_DISABLED, PROFILE_CPU, PROFILE_GPU,
                                         PROFILE_GPU_FALLBACK, PROFILE_HYBRID, ExecutionRecord,
@@ -68,7 +68,6 @@ CPU, CUDA = "cpu", "cuda"
 MAX_WORKERS = 8          # teto de fotos simultâneas: memória das máquinas de 8 GB (E04)
 CALIBRATION_IMAGES = 32  # mínimo de imagens medidas por combinação
 CALIBRATION_PER_WORKER = 4  # e ao menos 4 por foto simultânea, para diluir a última rodada
-CONFIG_DIR_VAR = "METER_READER_CONFIG_DIR"
 PERFORMANCE_FILE = "desempenho.json"
 PERFORMANCE_FORMAT = 2
 
@@ -171,22 +170,6 @@ def hybrid_plans(best_cpu: RunPlan) -> list[RunPlan]:
     if w > 1:
         plans.append(RunPlan(w - 1, 1, t))
     return plans
-
-
-def config_dir() -> Path:
-    """Pasta de configuração local do software, gravável sem administrador.
-
-    No Windows, %LOCALAPPDATA%\\Leitura de Medidores (o padrão do sistema para as
-    configurações de um programa por utilizador). A variável METER_READER_CONFIG_DIR a
-    substitui (testes). Não guarda dados do cliente.
-    """
-    override = os.getenv(CONFIG_DIR_VAR)
-    if override:
-        return Path(override)
-    base = os.getenv("LOCALAPPDATA")
-    if sys.platform == "win32" and base:
-        return Path(base) / "Leitura de Medidores"
-    return Path.home() / ".local" / "share" / "leitura-de-medidores"
 
 
 def hardware_signature(gpu: str | None) -> dict:

@@ -25,3 +25,15 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if "lento" in item.keywords:
             item.add_marker(skip)
+
+
+
+@pytest.fixture(autouse=True)
+def isolated_config_dir(tmp_path_factory: pytest.TempPathFactory,
+                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nenhum teste lê nem grava a pasta de configuração real da máquina (T9.2).
+
+    Sem isto, um NeoVision instalado na máquina de desenvolvimento (configuracao.env,
+    desempenho.json, logo do cliente) mudaria o resultado dos testes.
+    """
+    monkeypatch.setenv("METER_READER_CONFIG_DIR", str(tmp_path_factory.mktemp("config")))

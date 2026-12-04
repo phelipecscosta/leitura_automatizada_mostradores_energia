@@ -1,13 +1,18 @@
 """Leitura da configuração do ambiente.
 
-A configuração vem de variáveis de ambiente. Em desenvolvimento, elas são
-preenchidas pelo arquivo .env na raiz do projeto, que nunca é versionado.
-Variáveis já definidas no ambiente têm prioridade sobre o .env.
+A configuração vem de variáveis de ambiente, nesta ordem de prioridade:
+
+1. variáveis já definidas no ambiente;
+2. o arquivo .env procurado a partir da pasta de execução (desenvolvimento; nunca
+   versionado);
+3. o arquivo configuracao.env da pasta de configuração da máquina, gravado pelo
+   instalador (programa instalado, ET9, T9.2).
 """
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import find_dotenv, load_dotenv
@@ -18,27 +23,58 @@ OUTPUT_DIR_VAR = "METER_READER_OUTPUT_DIR"
 TRIAGE_ARTIFACT_VAR = "METER_READER_TRIAGE_ARTIFACT"
 DETECTOR_ARTIFACT_VAR = "METER_READER_DETECTOR_ARTIFACT"
 READER_ARTIFACT_VAR = "METER_READER_READER_ARTIFACT"
+CONFIG_DIR_VAR = "METER_READER_CONFIG_DIR"
+# Gravado pelo instalador: pasta de saída e caminhos dos artefatos (T9.2)
+INSTALL_CONFIG_FILE = "configuracao.env"
 
 
 class ConfigError(RuntimeError):
     """Configuração ausente ou inválida."""
 
 
-def _read_path(var: str) -> Path:
-    """Lê uma variável de caminho, do ambiente ou do .env."""
+def config_dir() -> Path:
+    """Pasta de configuração local do software, gravável sem administrador.
+
+    No Windows, %LOCALAPPDATA%\\Leitura de Medidores (o padrão do sistema para as
+    configurações de um programa por utilizador). A variável METER_READER_CONFIG_DIR a
+    substitui (testes). Guarda a configuração da instalação, a calibração, a última
+    pasta usada e o logo do cliente; nenhuma foto nem planilha.
+    """
+    override = os.getenv(CONFIG_DIR_VAR)
+    if override:
+        return Path(override)
+    base = os.getenv("LOCALAPPDATA")
+    if sys.platform == "win32" and base:
+        return Path(base) / "Leitura de Medidores"
+    return Path.home() / ".local" / "share" / "leitura-de-medidores"
+
+
+def _load_configuration() -> None:
+    """Carrega o .env do desenvolvimento e, depois, o da instalação.
+
+    O load_dotenv não sobrescreve variáveis já definidas, então a ordem das chamadas
+    é a ordem de prioridade: ambiente > .env > configuracao.env.
+    """
     # usecwd=True: procura o .env a partir da pasta onde o programa foi
     # iniciado, e não a partir deste arquivo. Assim, cada repositório
     # (produto ou pesquisa) usa o seu próprio .env.
     load_dotenv(find_dotenv(usecwd=True))
+    installed = config_dir() / INSTALL_CONFIG_FILE
+    if installed.is_file():
+        load_dotenv(installed, encoding="utf-8")
+
+
+def _read_path(var: str) -> Path:
+    """Lê uma variável de caminho, do ambiente ou dos arquivos de configuração."""
+    _load_configuration()
 
     value = os.getenv(var)
     if not value:
         raise ConfigError(
-            f"Variável {var} não definida. "
-            "Copie .env.example para .env e preencha o caminho."
+            f"Variável {var} não definida. Em desenvolvimento, copie .env.example "
+            "para .env e preencha o caminho; no programa instalado, reinstale o NeoVision."
         )
     return Path(value).expanduser().resolve()
-
 
 def _read_dir(var: str) -> Path:
     """Lê uma variável de pasta e confirma que a pasta existe."""
