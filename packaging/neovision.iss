@@ -72,11 +72,11 @@ Source: "{#LOGO}"; DestDir: "{localappdata}\Leitura de Medidores\marca"; DestNam
 #endif
 
 [Icons]
-Name: "{autoprograms}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Comment: "Leitura automatizada de medidores de energia"
-Name: "{autodesktop}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.launcher"; WorkingDir: "{app}"; Comment: "Leitura automatizada de medidores de energia"
+Name: "{autodesktop}\NeoVision"; Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.launcher"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.app"; WorkingDir: "{app}"; Description: "Abrir o NeoVision"; Flags: postinstall nowait skipifsilent; Check: InstallOk
+Filename: "{app}\python\NeoVision.exe"; Parameters: "-m meter_reader.ui.launcher"; WorkingDir: "{app}"; Description: "Abrir o NeoVision"; Flags: postinstall nowait skipifsilent; Check: InstallOk
 
 [UninstallDelete]
 ; O torch é instalado pelo pip, e não pelo Inno Setup: apagado aqui
