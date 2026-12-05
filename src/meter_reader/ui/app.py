@@ -34,6 +34,7 @@ from meter_reader.detections import DetectionsFileError
 from meter_reader.detector import DetectorArtifactError
 from meter_reader.extraction import ExtractionFileError
 from meter_reader.feedback import SUMMARY_LINES
+from meter_reader.overview import overview as read_overview
 from meter_reader.parameters import (TEMPLATE_NAME, ParametersFileError, validate_parameters,
                                      write_template)
 from meter_reader.reader_model import ReaderArtifactError
@@ -79,6 +80,8 @@ _REJECTIONS = ((Status.REJECTED_LOW_QUALITY, "Baixa qualidade"),
                (Status.REJECTED_OTHER, "Não são medidores"),
                (Status.REJECTED_CORRUPTED, "Arquivo corrompido ou vazio"),
                (Status.REJECTED_NOT_LISTED, "Fora do BaseExtracao"))
+# Na situação acumulada entra também a decisão do painel (F-b), que um processamento não gera
+_REJECTIONS_ALL = _REJECTIONS + ((Status.REJECTED_NOT_CONSUMPTION, "Função não é consumo"),)
 
 
 def duration_text(seconds: float) -> str:
@@ -93,12 +96,12 @@ def duration_text(seconds: float) -> str:
     return f"{hours} h {minutes:02d} min"
 
 
-def _groups(by_status, total: int) -> list[dict]:
+def _groups(by_status, total: int, rejections=_REJECTIONS) -> list[dict]:
     def item(label, count, kind, parts=()):
         return {"label": label, "count": count, "count_text": _number(count),
                 "percent": _percent(count, total), "kind": kind, "parts": list(parts)}
 
-    parts = [item(label, by_status[status], "part") for status, label in _REJECTIONS]
+    parts = [item(label, by_status[status], "part") for status, label in rejections]
     return [item("Aprovadas", by_status[Status.APPROVED], "ok"),
             item("Precisam de verificação", by_status[Status.NEEDS_REVIEW], "review"),
             item("Rejeitadas", sum(p["count"] for p in parts), "rejected", parts),
@@ -136,6 +139,24 @@ def summary_view(result: service.RunResult, plan: service.RunPlan,
         "sheet_action": "atualizada" if "atualizada" in lines[1] else "gerada",
         "parameters_active": any("ativa (" in n for n in notes),
     }
+
+
+def overview_view(output_root: Path) -> dict:
+    """Situação acumulada de todos os lotes, para a abertura do programa (T9.10, O-a)."""
+    data = read_overview(output_root)
+    by_status, total = data.by_status, data.total
+    lots = [{"lot": f"{lot.date:%d/%m/%Y}", "total": _number(lot.total),
+             "approved": _number(lot.by_status[Status.APPROVED]),
+             "review": _number(lot.by_status[Status.NEEDS_REVIEW]),
+             "rejected": _number(lot.rejected),
+             "not_processed": _number(lot.by_status[Status.NOT_PROCESSED])}
+            for lot in data.lots]
+    count = len(lots)
+    title = (f"Situação acumulada da pasta ({count} lote{'s' if count != 1 else ''})"
+             if count else "Nenhum lote processado ainda")
+    return {"title": title, "total": _number(total), "lots": lots,
+            "groups": _groups(by_status, total, _REJECTIONS_ALL),
+            "needs_review": by_status[Status.NEEDS_REVIEW], "warnings": data.warnings}
 
 
 class Api:
@@ -347,6 +368,13 @@ class Api:
     # ------------------------------------------------------------------
     # Painel de revisão (T8.5a)
     # ------------------------------------------------------------------
+
+    def overview(self) -> dict:
+        """Situação acumulada da pasta de saída; um erro de configuração vira mensagem."""
+        try:
+            return overview_view(self._output())
+        except ConfigError as exc:
+            return {"error": str(exc)}
 
     def review_open(self) -> dict:
         """Monta a fila de pendências de todos os lotes (spec 2.4, ação 2.3) e conta o que

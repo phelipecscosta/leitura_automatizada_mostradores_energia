@@ -142,3 +142,24 @@ def test_duration_text() -> None:
 def test_show_control_without_a_run_is_false(api_env) -> None:
     api, _, _ = api_env
     assert api.show_control() is False
+
+
+def test_overview_sums_lots_after_processing(api_env) -> None:
+    # Situação acumulada (T9.10): sem lotes, mensagem própria; depois de um
+    # processamento, a soma é a mesma do resultado dele
+    api, photos, out = api_env
+    empty = api.overview()
+    assert empty["title"] == "Nenhum lote processado ainda" and empty["lots"] == []
+    api.start_analysis(str(photos), str(photos / BASE_NAME), None, False)
+    run = _wait(api)["result"]
+    after = api.overview()
+    assert after["title"].startswith("Situação acumulada da pasta (1 lote)")
+    assert after["total"] == run["total"] and len(after["lots"]) == 1
+    assert after["needs_review"] == run["needs_review"]
+    assert after["lots"][0]["review"] == str(run["needs_review"])
+
+
+def test_overview_reports_configuration_error(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("METER_READER_OUTPUT_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)  # nenhum .env encontrado
+    assert "error" in Api().overview()

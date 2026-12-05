@@ -76,6 +76,15 @@
   .read .label { font-size: 18px; font-weight: 600; }
   .read .count { font-size: 32px; line-height: 40px; font-weight: 600; }
   .read .percent { font-size: 14px; color: var(--color-text-secondary); }
+  /* Situação acumulada por lote (T9.10): cabeçalho claro e linhas separadas (DS, item 29) */
+  .lots { width: 100%; border-collapse: collapse; margin-top: var(--space-5);
+          font-variant-numeric: tabular-nums; }
+  .lots th { background: var(--color-background-soft); color: var(--color-primary-dark);
+             font-size: 14px; font-weight: 600; text-align: right; padding: var(--space-2) var(--space-3); }
+  .lots td { border-top: 1px solid var(--color-border); text-align: right;
+             padding: var(--space-2) var(--space-3); }
+  .lots th:first-child, .lots td:first-child { text-align: left; }
+  .lots td.pending { color: var(--color-primary-dark); font-weight: 600; }
   .state-on { color: var(--color-primary); font-weight: 600; }
   .state-off { color: var(--color-error); font-weight: 600; }
   h1 { font-size: 48px; line-height: 56px; font-weight: 600; margin: 0;
@@ -274,25 +283,30 @@
 
   <section id="result" class="card wide hidden" aria-live="polite">
     <h2 id="result-title">Processamento concluído</h2>
-    <p class="paths">Arquivos movidos e salvos em: <a id="lot-link" class="link"></a></p>
-    <p class="paths">Planilha de controle <span id="sheet-action">gerada</span> no endereço:
+    <p class="paths run-only">Arquivos movidos e salvos em: <a id="lot-link" class="link"></a></p>
+    <p class="paths run-only">Planilha de controle <span id="sheet-action">gerada</span> no endereço:
       <a id="sheet-path" class="link" title="Abre a pasta com a planilha selecionada"></a></p>
     <div class="chart">
       <div class="summary">
-        <div class="read"><span class="label">Imagens lidas</span>
+        <div class="read"><span class="label" id="read-label">Imagens lidas</span>
           <span class="count" id="read-count"></span><span class="percent">100%</span></div>
         <ul id="legend" class="legend"></ul>
       </div>
       <svg id="donut" viewBox="0 0 200 200" width="260" height="260" role="img"
            aria-label="Resultado do processamento"></svg>
     </div>
-    <div class="meta"><div id="barrier" class="eyebrow">Barreira de segurança</div>
+    <table id="lots" class="lots overview-only" aria-label="Situação por lote">
+      <thead><tr><th>Lote</th><th>Imagens</th><th>Aprovadas</th><th>A verificar</th>
+        <th>Rejeitadas</th><th>Não processadas</th></tr></thead>
+      <tbody id="lots-body"></tbody>
+    </table>
+    <div class="meta run-only"><div id="barrier" class="eyebrow">Barreira de segurança</div>
       <p id="result-notes" class="muted"></p></div>
-    <div class="meta"><div class="eyebrow">Perfil do hardware</div>
+    <div class="meta run-only"><div class="eyebrow">Perfil do hardware</div>
       <p id="result-performance" class="muted"></p></div>
     <p id="result-warning" class="notice hidden"></p>
     <div class="row">
-      <button id="open-sheet" class="secondary">Abrir a planilha de controle</button>
+      <button id="open-sheet" class="secondary run-only">Abrir a planilha de controle</button>
       <button id="review" class="primary hidden">Iniciar verificação manual pendente</button>
     </div>
   </section>
@@ -596,9 +610,46 @@
     }));
   }
 
+  // Modo da área de resultado: "overview" (situação acumulada, ao abrir) ou "run"
+  // (resultado do último processamento, spec 2.4, ação 6)
+  function setMode(mode) {
+    $("result").dataset.mode = mode;
+    document.querySelectorAll(".run-only").forEach((el) => el.classList.toggle("hidden", mode !== "run"));
+    document.querySelectorAll(".overview-only").forEach((el) => el.classList.toggle("hidden", mode !== "overview"));
+  }
+
+  // Situação acumulada da pasta (T9.10, O-a): soma dos status atuais de todos os lotes
+  async function loadOverview() {
+    const o = await api().overview();
+    if (o.error) return;
+    setMode("overview");
+    $("result-title").textContent = o.title;
+    $("read-label").textContent = "Imagens nos lotes";
+    $("read-count").textContent = o.total;
+    drawDonut(o.groups);
+    $("lots-body").replaceChildren(...o.lots.map((l) => {
+      const tr = document.createElement("tr");
+      for (const [key, cls] of [["lot"], ["total"], ["approved"], ["review", "pending"],
+                                ["rejected"], ["not_processed"]]) {
+        const td = document.createElement("td");
+        td.textContent = l[key];
+        if (cls && l[key] !== "0") td.className = cls;
+        tr.appendChild(td);
+      }
+      return tr;
+    }));
+    $("lots").classList.toggle("hidden", !o.lots.length);
+    $("result-warning").textContent = o.warnings.join("\n");
+    $("result-warning").classList.toggle("hidden", !o.warnings.length);
+    $("review").classList.toggle("hidden", !o.needs_review);
+    $("result").classList.remove("hidden");
+  }
+
   let lastResult = null;
   function showResult(r) {
     lastResult = r;
+    setMode("run");
+    $("read-label").textContent = "Imagens lidas";
     setStatus(r.message);
     $("result-title").textContent = r.message;
     $("lot-link").textContent = r.lot_path;
@@ -644,6 +695,9 @@
     $("pending").classList.toggle("hidden", !q.count);
     $("pending-warnings").textContent = q.warnings.join("\n");
     $("pending-warnings").classList.toggle("hidden", !q.warnings.length);
+    // Na abertura e depois de salvar no painel, a situação acumulada é recalculada; o
+    // resultado de um processamento, quando está na tela, é mantido como foi
+    if ($("result").dataset.mode !== "run") await loadOverview();
     return q;
   }
   window.addEventListener("pywebviewready", refreshPending);
