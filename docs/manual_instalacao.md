@@ -10,10 +10,13 @@ preciso conhecimento técnico: siga os passos na ordem.
 | Sistema | Windows 10 (versão 22H2) ou Windows 11, 64 bits | Windows 11 |
 | Processador | 4 núcleos | 6 núcleos ou mais |
 | Memória | 8 GB | 16 GB |
-| Espaço livre em disco | 6 GB, mais o espaço das fotos processadas | SSD |
+| Espaço livre em disco | 2 GB sem placa NVIDIA, ou 6 GB com placa NVIDIA, mais o espaço das fotos | SSD |
 | Placa de vídeo | Não é necessária | GPU NVIDIA, que o NeoVision usa quando acelera a leitura |
 | Internet | Necessária durante a instalação | — |
 
+- **Espaço ocupado depois de instalado:** cerca de 1 GB sem placa NVIDIA e cerca de
+  4,5 GB com placa NVIDIA. As fotos não ocupam espaço a mais: o NeoVision as move da
+  pasta de origem para a pasta do lote, sem copiar.
 - **Tempo:** de 5 a 15 minutos num computador sem placa NVIDIA. Com placa NVIDIA, o
   instalador baixa uma versão maior do PyTorch (cerca de 2,5 GB), e a instalação pode
   levar de 20 a 40 minutos, conforme a internet.
